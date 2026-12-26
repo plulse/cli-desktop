@@ -1,3 +1,7 @@
+## 1.2.1
+
+- Picture brightness goes down to 0%, and darker and lighter move it by 1% up to 20%. It starts at 10%.
+
 ## 1.2.0
 
 - The background picture can be darker or brighter: `brightness 60`, or darker and lighter in the options.

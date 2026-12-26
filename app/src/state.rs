@@ -40,7 +40,7 @@ box clock off               on, off, left, right, up, down
 panel                       tasks at the edge of the screen
 panel left, right, front, back
 background black, green, colour or image
-brightness 60               of the picture
+brightness 12               of the picture, 0 to 100
 size 120                    text size
 transparency 20             see the desktop behind
 sync                        check the notes file now

@@ -3,7 +3,7 @@ use crate::{calc, units};
 
 pub const PLATE: &str = "weight 2400x1200x6, then steel, stainless or alu, and a quantity if you like";
 pub const TRANSPARENCY: &str = "transparency 0 to 100";
-pub const BRIGHTNESS: &str = "brightness 10 to 100";
+pub const BRIGHTNESS: &str = "brightness 0 to 100";
 pub const SIZE: &str = "size 70 to 200, where 100 is normal";
 pub const BOX: &str = "box <name> on, off, left, right, up or down";
 pub const ROUTINE: &str = "routine <word> = <command>, <command>. Use ; between them if one has a comma in it";
@@ -180,11 +180,7 @@ pub fn parse(raw: &str) -> Cmd {
                 .filter(|n| *n <= 100)
                 .map_or(Cmd::Usage(TRANSPARENCY), |n| Cmd::Transparency(n as u8))
         }
-        ("brightness", false) => {
-            return percent(rest)
-                .filter(|n| (10..=100).contains(n))
-                .map_or(Cmd::Usage(BRIGHTNESS), |n| Cmd::Brightness(n as u8))
-        }
+        ("brightness", false) => return percent(rest).filter(|n| *n <= 100).map_or(Cmd::Usage(BRIGHTNESS), |n| Cmd::Brightness(n as u8)),
         ("size", false) => return percent(rest).filter(|n| (70..=200).contains(n)).map_or(Cmd::Usage(SIZE), Cmd::Size),
         ("box", false) => {
             let l = rest.to_lowercase();
@@ -296,7 +292,8 @@ mod tests {
         assert_eq!(parse("transparency 60%"), Cmd::Transparency(60));
         assert_eq!(parse("transparency 101"), Cmd::Usage(TRANSPARENCY));
         assert_eq!(parse("Brightness 60%"), Cmd::Brightness(60));
-        assert_eq!(parse("brightness 9"), Cmd::Usage(BRIGHTNESS));
+        assert_eq!(parse("brightness 101"), Cmd::Usage(BRIGHTNESS));
+        assert_eq!(parse("brightness 0"), Cmd::Brightness(0));
         assert_eq!(parse("size 125"), Cmd::Size(125));
         assert_eq!(parse("size 20"), Cmd::Usage(SIZE));
         assert_eq!(

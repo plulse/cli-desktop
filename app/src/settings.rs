@@ -19,7 +19,7 @@ pub struct Settings {
     pub background: String,
     /// When the picture was chosen, or 0 without one.
     pub picture: i64,
-    /// Of the picture, 10 to 100.
+    /// Of the picture, 0 to 100.
     pub brightness: u8,
     pub panel: Panel,
     pub routines: BTreeMap<String, Vec<String>>,
@@ -56,7 +56,7 @@ impl Default for Settings {
             columns: [l(&["tasks"]), l(&["clock", "notes", "answers"])],
             background: "black".into(),
             picture: 0,
-            brightness: 40,
+            brightness: 10,
             panel: Panel::default(),
             routines: BTreeMap::new(),
             aliases: BTreeMap::new(),
@@ -86,7 +86,7 @@ impl Settings {
         }
         s.size = s.size.clamp(70, 200);
         s.transparency = s.transparency.min(100);
-        s.brightness = s.brightness.clamp(10, 100);
+        s.brightness = s.brightness.min(100);
         let mut seen = vec![];
         for c in &mut s.columns {
             c.retain(|b| {
@@ -159,13 +159,13 @@ mod tests {
         assert_eq!(Settings::load(&p), Settings::default());
         fs::write(
             &p,
-            "{\"size\":5000,\"transparency\":200,\"brightness\":0,\"columns\":[[\"notes\",\"notes\",\"cheese\"],[\"notes\"]]}",
+            "{\"size\":5000,\"transparency\":200,\"brightness\":200,\"columns\":[[\"notes\",\"notes\",\"cheese\"],[\"notes\"]]}",
         )
         .unwrap();
         let s = Settings::load(&p);
         assert_eq!(
             (s.size, s.transparency, s.brightness, s.columns.clone()),
-            (200, 100, 10, [vec!["notes".to_string()], vec![]])
+            (200, 100, 100, [vec!["notes".to_string()], vec![]])
         );
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);

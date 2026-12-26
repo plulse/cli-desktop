@@ -204,6 +204,8 @@ fn windows(app: &tauri::App) -> tauri::Result<()> {
         .title("CLI Desktop")
         .inner_size(1100.0, 720.0)
         .min_inner_size(480.0, 360.0)
+        .center()
+        .theme(Some(tauri::Theme::Dark))
         .transparent(true)
         .visible(false)
         .build()?;

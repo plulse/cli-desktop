@@ -1,0 +1,119 @@
+//! What this computer remembers besides notes. None of it goes in the shared file.
+use cli_core::cmd::BOXES;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub struct Settings {
+    pub file: Option<PathBuf>,
+    /// Text size, in percent.
+    pub size: u16,
+    /// How see-through the windows are, in percent.
+    pub transparency: u8,
+    /// The boxes in the left and right columns, from the top. One in neither is off.
+    pub columns: [Vec<String>; 2],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let l = |s: &[&str]| s.iter().map(|b| b.to_string()).collect();
+        Settings {
+            file: None,
+            size: 100,
+            transparency: 0,
+            columns: [l(&["tasks"]), l(&["clock", "notes", "answers"])],
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        let mut s: Settings = fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        s.size = s.size.clamp(70, 200);
+        s.transparency = s.transparency.min(100);
+        let mut seen = vec![];
+        for c in &mut s.columns {
+            c.retain(|b| {
+                let new = BOXES.contains(&b.as_str()) && !seen.contains(b);
+                seen.push(b.clone());
+                new
+            });
+        }
+        s
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let new = path.with_extension("new");
+        fs::write(&new, serde_json::to_string_pretty(self)?)?;
+        fs::rename(new, path)
+    }
+
+    /// Turns a box on or off, or moves it. Gives back what to say.
+    pub fn arrange(&mut self, name: &str, what: &str) -> String {
+        let at = (0..2).find_map(|c| self.columns[c].iter().position(|b| b == name).map(|i| (c, i)));
+        match (what, at) {
+            ("on", Some(_)) => return format!("{name} is on already"),
+            ("on", None) => self.columns[if name == "tasks" { 0 } else { 1 }].push(name.into()),
+            (_, None) => return format!("{name} is off. Type box {name} on"),
+            ("off", Some((c, i))) => {
+                self.columns[c].remove(i);
+            }
+            ("left" | "right", Some((c, i))) => {
+                let to = usize::from(what == "right");
+                if to != c {
+                    let b = self.columns[c].remove(i);
+                    let row = i.min(self.columns[to].len());
+                    self.columns[to].insert(row, b);
+                }
+            }
+            ("up", Some((c, i))) if i > 0 => self.columns[c].swap(i, i - 1),
+            ("down", Some((c, i))) if i + 1 < self.columns[c].len() => self.columns[c].swap(i, i + 1),
+            _ => {}
+        }
+        format!("{name} {what}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxes() {
+        let mut s = Settings::default();
+        s.arrange("clock", "off");
+        s.arrange("answers", "up");
+        assert_eq!(s.columns, [vec!["tasks"], vec!["answers", "notes"]]);
+        s.arrange("notes", "left");
+        s.arrange("clock", "on");
+        assert_eq!(s.columns, [vec!["tasks", "notes"], vec!["answers", "clock"]]);
+        for w in ["up", "left"] {
+            s.arrange("tasks", w);
+        }
+        assert_eq!(s.columns[0], ["tasks", "notes"]);
+        s.arrange("clock", "off");
+        assert!(s.arrange("clock", "up").contains("is off"));
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_the_end() {
+        let dir = std::env::temp_dir().join(format!("cli-desktop-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        assert_eq!(Settings::load(&p), Settings::default());
+        fs::write(
+            &p,
+            "{\"size\":5000,\"transparency\":200,\"columns\":[[\"notes\",\"notes\",\"cheese\"],[\"notes\"]]}",
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert_eq!((s.size, s.transparency, s.columns.clone()), (200, 100, [vec!["notes".to_string()], vec![]]));
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+        fs::write(&p, "{\"size\":").unwrap();
+        assert_eq!(Settings::load(&p), Settings::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

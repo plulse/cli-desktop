@@ -118,12 +118,6 @@ pub fn preview(raw: &str) -> Option<String> {
     }
 }
 
-/// Whether every word of the search is somewhere in the text.
-pub fn found(text: &str, query: &str) -> bool {
-    let t = text.to_lowercase();
-    query.to_lowercase().split_whitespace().all(|w| t.contains(w))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,12 +157,5 @@ mod tests {
         for q in ["12", "12*", "note 1+1", "weight", "plate"] {
             assert_eq!(preview(q), None, "{q}");
         }
-    }
-
-    #[test]
-    fn search() {
-        assert!(found("Order plate #work", "PLATE wor"));
-        assert!(!found("Order plate #work", "plate home"));
-        assert!(found("anything", " "));
     }
 }

@@ -9,6 +9,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek, Write};
 use std::path::{Path, PathBuf};
 
+/// Long enough that ticking three tasks is one save.
+const SOON: i64 = 1_500;
 const CONFIRM: i64 = 20_000;
 const RETRY: i64 = 60_000;
 const BIGGEST: u64 = 5_000_000;
@@ -153,7 +155,7 @@ impl Sync {
         if self.file.is_some() {
             self.dirty = true;
             self.writes = 0;
-            self.next = Some(now);
+            self.next = Some(now + SOON);
         }
     }
 

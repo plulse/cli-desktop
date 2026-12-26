@@ -1,0 +1,29 @@
+[package]
+name = "cli-desktop"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+cli-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+tauri = { version = "2", features = ["linux-ksni"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-global-shortcut = "2"
+
+[features]
+# On for anything but `tauri dev`: the pages are built into the program.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

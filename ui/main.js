@@ -93,10 +93,10 @@ function draw() {
   pick()
 }
 
-/** Marks the row with the keyboard. WebKit's own :focus is lost when a list is drawn again. */
+/** Marks the row or button that has the keyboard. WebKit's own :focus can be missing after a redraw. */
 function pick() {
-  const at = document.activeElement?.closest?.('.row')
-  document.querySelectorAll('.row.on').forEach(r => r !== at && r.classList.remove('on'))
+  const at = document.activeElement?.closest?.('.row, .button')
+  document.querySelectorAll('.on').forEach(r => r !== at && r.classList.remove('on'))
   at?.classList.add('on')
 }
 
@@ -296,6 +296,7 @@ async function options(on) {
   status()
   const all = [...o.querySelectorAll('button')]
   all[Math.max(0, Math.min(was ?? 0, all.length - 1))].focus()
+  pick()
 }
 
 // ---- start

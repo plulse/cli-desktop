@@ -1,0 +1,29 @@
+# Built from the checkout this file is in: cd packaging/arch && makepkg
+pkgname=cli-desktop
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='Notes and tasks in a terminal style, shared with CLI Launcher on Android'
+arch=(x86_64)
+url='https://github.com/plulse/cli-desktop'
+license=(custom)
+depends=(webkit2gtk-4.1 gtk3 gtk-layer-shell hicolor-icon-theme)
+makedepends=(cargo)
+options=(!debug !lto)
+
+pkgver() {
+    sed -n 's/^version = "\(.*\)"/\1/p' "$startdir/../../app/Cargo.toml" | head -1
+}
+
+build() {
+    cd "$startdir/../.."
+    cargo build --release --locked -p cli-desktop
+}
+
+package() {
+    cd "$startdir/../.."
+    install -Dm755 target/release/cli-desktop "$pkgdir/usr/bin/cli-desktop"
+    install -Dm644 packaging/cli-desktop.desktop "$pkgdir/usr/share/applications/cli-desktop.desktop"
+    install -Dm644 app/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/cli-desktop.png"
+    install -Dm644 app/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/cli-desktop.png"
+    install -Dm644 licences/Hack.md "$pkgdir/usr/share/licenses/$pkgname/Hack.md"
+}

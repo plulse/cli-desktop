@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=CLI Desktop
+Comment=Notes and tasks, shared with the phone
+Exec=cli-desktop
+Icon=cli-desktop
+Terminal=false
+Categories=Utility;Office;
+Keywords=notes;tasks;todo;calculator;
+StartupWMClass=cli-desktop
+Actions=quick;
+
+[Desktop Action quick]
+Name=Quick prompt
+Exec=cli-desktop quick

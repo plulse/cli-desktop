@@ -34,3 +34,21 @@ jobs:
         with:
           name: windows-pictures
           path: shots
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 40
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk-layer-shell namcap desktop-file-utils
+      - uses: actions/checkout@v4
+      - run: desktop-file-validate packaging/cli-desktop.desktop
+      - run: |
+          useradd -m builder && chown -R builder .
+          su builder -c 'cd packaging/arch && makepkg --noconfirm'
+          pacman -U --noconfirm packaging/arch/*.pkg.tar.zst
+          namcap packaging/arch/*.pkg.tar.zst || true
+          ldd /usr/bin/cli-desktop | grep 'not found' && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: packaging/arch/*.pkg.tar.zst

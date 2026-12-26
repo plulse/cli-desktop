@@ -27,6 +27,7 @@ CLI Launcher, CLI Desktop, CLI Keyboard and CLI Dictionary carry this part word 
 - **Commands** use the same words and answers as the launcher.
 - **Internet** is only for updates. Notes go nowhere except the chosen file.
 - **Two signing keys:** one for the Windows updater and one for pacman.
+- **Libraries' notices:** after a change to `Cargo.lock`, run `packaging/notices.py` and commit `licences/libraries.txt`. The tests fail if it is out of date.
 - **The version** is in `app/Cargo.toml`, `Cargo.lock` and `packaging/arch/PKGBUILD`, with an entry at the top of `CHANGELOG.md`. The release makes the `v` tag.
 
 ## Tests

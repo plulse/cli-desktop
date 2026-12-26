@@ -46,4 +46,4 @@ To publish: set the version in `app/Cargo.toml`, add it to the top of `CHANGELOG
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). Other people's parts keep their own: the Hack font (`licences/Hack.md`) and the Rust libraries that `Cargo.lock` names.
+The code is under the [MIT licence](LICENSE). Other people's parts keep their own: the Hack font (`licences/Hack.md`) and the libraries built into the program (`licences/libraries.txt`). All of it is installed with the program: in `/usr/share/licenses/cli-desktop` on Arch, and in the `licences` folder beside the program on Windows. After `Cargo.lock` changes, `packaging/notices.py` writes the list again.

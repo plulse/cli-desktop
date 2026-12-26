@@ -38,6 +38,8 @@ Build '99.0.0'
 Start-Process "$work/98.0.0.exe" /S -Wait
 $env:APP = "$env:LOCALAPPDATA\CLI Desktop\cli-desktop.exe"
 Must (Test-Path $env:APP) 'it installs without administrator rights'
+$licences = "$env:LOCALAPPDATA\CLI Desktop\licences"
+foreach ($f in 'CLI Desktop.txt', 'Hack.md', 'libraries.txt') { Must (Test-Path "$licences\$f") "it comes with $f" }
 & "$PSScriptRoot/windows.ps1"
 
 $server = Start-Process python '-m', 'http.server', '8099', '--bind', '127.0.0.1', '--directory', $work -PassThru -WindowStyle Hidden
@@ -62,4 +64,5 @@ Stop-Process $server.Id
 Start-Process "$env:LOCALAPPDATA\CLI Desktop\uninstall.exe" /S -Wait
 Start-Sleep 5
 Must (-not (Test-Path $env:APP)) 'it can be taken off'
+Must (-not (Test-Path $licences)) 'the licences go with it'
 Must ((Get-Content -Raw "$own/*.json") -match 'from the desk') 'taking it off leaves the notes'

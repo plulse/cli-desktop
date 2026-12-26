@@ -1,3 +1,16 @@
+## 1.1.0
+
+- Tasks can be due, and can repeat: `task bins out every mon 7am`. Repeating tasks can be ticked here too.
+- A notification when a task with a time is due, with buttons for done and in 1 hour. Also `remind`, `timer`, `today` and `tomorrow`.
+- Pin, move, and tag notes and tasks. Notes can have several lines.
+- A panel with your tasks at the edge of the screen.
+- Open programs, folders and sites by name, search the web, and give programs your own names.
+- Routines that run several commands, and shortcuts of your own for any command.
+- Save the text selected in another program as a note.
+- Events for your calendar program.
+- Export as text, a Word document or a table.
+- A picture as the background, in green or colour.
+
 ## 1.0.1
 Fixes the window flashing and leaving parts out on Arch and other systems with WebKitGTK 2.54.
 

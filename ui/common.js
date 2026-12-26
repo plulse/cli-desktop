@@ -9,10 +9,10 @@ function make(tag, props = {}, ...inside) {
   return e
 }
 
-/** Whether every word of the search is somewhere in the text. */
-const found = (text, query) => {
-  const t = text.toLowerCase()
-  return query.toLowerCase().split(/\s+/).every(w => t.includes(w))
+/** Whether every word of the search is somewhere in a note or task. A whole tag, such as #work, finds only itself. */
+const found = (item, query) => {
+  const t = item.text.toLowerCase()
+  return query.toLowerCase().split(/\s+/).every(w => (view.tags.includes(w) ? item.tags.includes(w) : t.includes(w)))
 }
 
 const mark = t => (t.done ? '[x]' : '[ ]')
@@ -25,4 +25,14 @@ function look(settings) {
 /** What was typed before, with the up and down keys. */
 const past = { list: [], at: 0, add(q) { if (q && this.list.at(-1) !== q) this.list.push(q); this.at = this.list.length } }
 
-const REPEATS = 'That task repeats, and only the phone can tick it for now.'
+/** The words of a note or task, with when it is due under them. */
+const words = (item, text = item.text) => make('span', { className: 'text' }, (item.pinned ? '^ ' : '') + text,
+  ...(item.due ? [make('span', { className: 'due' + (item.late ? ' late' : ''), textContent: item.due })] : []))
+
+/** The user's own command for the keys that were pressed. */
+function own(e) {
+  const name = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ' ': 'space' }[e.key] ?? e.key.toLowerCase()
+  // With alt or shift held, a letter or number can come out as something else.
+  const key = /^([a-z0-9]|f\d+|up|down|left|right|space|enter|home|end|insert|pageup|pagedown)$/.test(name) ? name : e.code.replace(/^(Key|Digit)/, '').toLowerCase()
+  return view?.settings.shortcuts[[e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'super', key].filter(Boolean).join('+')]
+}

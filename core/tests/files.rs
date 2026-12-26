@@ -235,7 +235,7 @@ fn two_computers_and_a_phone_agree() {
                 d.book.add(false, &format!("task {step}"), d.now);
             }
             2 => {
-                d.book.tick(&pick, d.now);
+                d.book.tick(&pick, d.now, chrono::DateTime::from_timestamp_millis(d.now).unwrap().naive_utc());
             }
             3 => {
                 d.book.edit(&pick, &format!("edit {step}"), d.now);

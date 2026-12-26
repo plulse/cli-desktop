@@ -28,8 +28,7 @@ impl Due {
 
     /// As written in the file.
     pub fn read(s: &str) -> Option<Self> {
-        static FORM: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new("^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2})?$").unwrap());
+        static FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2})?$").unwrap());
         if !FORM.is_match(s) {
             return None;
         }
@@ -115,9 +114,7 @@ impl fmt::Display for Repeat {
 impl Repeat {
     /// As written in the file.
     pub fn read(s: &str) -> Option<Self> {
-        static FORM: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new("^(?:([1-9][0-9]{0,2}) (?:(day)|(week)|month ([1-9]|[12][0-9]|3[01]))|weekday)$").unwrap()
-        });
+        static FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(?:([1-9][0-9]{0,2}) (?:(day)|(week)|month ([1-9]|[12][0-9]|3[01]))|weekday)$").unwrap());
         let m = FORM.captures(s)?;
         let Some(n) = m.get(1) else { return Some(Weekday) };
         let n = n.as_str().parse().ok()?;
@@ -201,20 +198,18 @@ impl Repeat {
         fn whole(s: &str) -> Regex {
             Regex::new(&format!("^(?:{s})$")).unwrap()
         }
-        static UNITS: LazyLock<Regex> = LazyLock::new(|| {
-            whole("(?:([0-9]{1,3})(?:nd|rd|th)? |(other|second) )?(weekday|day|week|month|year)s?(?: (.+))?")
-        });
-        static DAYS: LazyLock<Regex> =
-            LazyLock::new(|| whole("(?:(other|second|2nd) )?((?:mon|tue|wed|thu|fri|sat|sun)[a-z]*(?: .+)?)"));
-        static NTH: LazyLock<Regex> =
-            LazyLock::new(|| whole("(?:on )?(?:the )?([0-9]{1,2})(?:st|nd|rd|th)(?: (.+))?"));
-        static DATE: LazyLock<Regex> = LazyLock::new(|| {
-            whole("(?:[0-9]{1,2}(?:st|nd|rd|th)? )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec).*")
-        });
+        static UNITS: LazyLock<Regex> = LazyLock::new(|| whole("(?:([0-9]{1,3})(?:nd|rd|th)? |(other|second) )?(weekday|day|week|month|year)s?(?: (.+))?"));
+        static DAYS: LazyLock<Regex> = LazyLock::new(|| whole("(?:(other|second|2nd) )?((?:mon|tue|wed|thu|fri|sat|sun)[a-z]*(?: .+)?)"));
+        static NTH: LazyLock<Regex> = LazyLock::new(|| whole("(?:on )?(?:the )?([0-9]{1,2})(?:st|nd|rd|th)(?: (.+))?"));
+        static DATE: LazyLock<Regex> = LazyLock::new(|| whole("(?:[0-9]{1,2}(?:st|nd|rd|th)? )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec).*"));
         let q = s.trim().to_lowercase();
         let nth = |s: &str, n| NTH.captures(s).and_then(|m| Repeat::nth(&m[1], m.get(2).map_or("", |g| g.as_str()), n, now));
         if let Some(m) = UNITS.captures(&q) {
-            let n = if m.get(2).is_some() { 2 } else { m.get(1).map_or(Some(1), |n| n.as_str().parse().ok())? };
+            let n = if m.get(2).is_some() {
+                2
+            } else {
+                m.get(1).map_or(Some(1), |n| n.as_str().parse().ok())?
+            };
             let unit = &m[3];
             let Some(rest) = m.get(4).map(|r| r.as_str()) else {
                 return Repeat::of(n, unit, front.unwrap_or(Due::day(now.date())), now);
@@ -345,8 +340,19 @@ mod tests {
             assert_eq!(s(q), want, "{q}");
         }
         for q in [
-            "check every weld", "every fri 3pm", "test every 3 beams", "bolt every 300", "read every 0 days", "look at every",
-            "order 3/4 plate", "fit bolts 3/4", "rod 6.30", "order 6 mm plate", "monday", "fri 2pm meeting notes", "x every 0 months on the 1st",
+            "check every weld",
+            "every fri 3pm",
+            "test every 3 beams",
+            "bolt every 300",
+            "read every 0 days",
+            "look at every",
+            "order 3/4 plate",
+            "fit bolts 3/4",
+            "rod 6.30",
+            "order 6 mm plate",
+            "monday",
+            "fri 2pm meeting notes",
+            "x every 0 months on the 1st",
         ] {
             assert_eq!(s(q), format!("{q}||"));
         }

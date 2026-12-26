@@ -14,16 +14,22 @@ printf '\n[cli-desktop]\nSigLevel = Required\nServer = https://github.com/plulse
 sudo pacman -Syu cli-desktop
 ```
 
-On KDE, open it over any program with a shortcut of your own: System Settings > Keyboard > Shortcuts > Add New > Command, then `cli-desktop quick`. GNOME on Wayland shows the quick prompt as an ordinary window.
+On KDE, open it over any program with a shortcut of your own: System Settings > Keyboard > Shortcuts > Add New > Command, then `cli-desktop quick`. In the same place, `cli-desktop save` saves the text you have selected as a note, and `cli-desktop run <command>` runs any command. GNOME on Wayland shows the quick prompt and the panel as ordinary windows, and doesn't share selected text.
 
-**Windows.** Get `cli-desktop-<version>-setup.exe` from [the newest release](https://github.com/plulse/cli-desktop/releases/latest). It needs no administrator rights. Windows warns that the publisher is unknown, because the installer has no paid certificate: choose More info, then Run anyway. Ctrl+Alt+Space opens the quick prompt. Type `update` to get a new version.
+**Windows.** Get `cli-desktop-<version>-setup.exe` from [the newest release](https://github.com/plulse/cli-desktop/releases/latest). It needs no administrator rights. Windows warns that the publisher is unknown, because the installer has no paid certificate: choose More info, then Run anyway. Ctrl+Alt+Space opens the quick prompt, and Ctrl+Alt+N saves the selected text as a note. Type `update` to get a new version.
+
+## Use it
+
+Type `help` for every command. A task can be due or repeat: `task order plate fri 2pm`, `task bins out every mon 7am`. A tag such as `#work` anywhere in the text groups notes and tasks. On a picked row: space ticks, `d` sets when it is due, `e` edits, `p` pins, ctrl+up and ctrl+down move it, and delete removes it. While editing, shift+enter starts a new line. ctrl+z undoes the last change.
+
+Notifications for tasks, reminders and the timer need the program to be running, so turn on "start with the computer" in the options (ctrl+,).
 
 **Privacy.** Notes stay on your computer and in the file you choose. The only use of the internet is on Windows: once a day it asks GitHub whether there is a newer version.
 
 ## Work on it
 
 - `core/`: notes, commands and the shared file, with no window. `notes.rs` joins copies, `sync.rs` reads and writes the file, `cmd.rs` reads what is typed, `calc.rs` and `units.rs` work out answers.
-- `app/`: the windows, tray icon and settings. `state.rs` is what they show and do, `layer.rs` puts the quick prompt above everything on Wayland.
+- `app/`: the windows, tray icon and settings. `state.rs` is what they show and do, `open.rs` finds and opens programs, `notice.rs` shows notifications, `selected.rs` reads the text selected in another program, `layer.rs` puts the quick prompt above everything on Wayland.
 - `ui/`: the pages the windows show, in plain HTML, CSS and JavaScript.
 - `notes-format/`: the file's rules and test cases, copied from the launcher.
 

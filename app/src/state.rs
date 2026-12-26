@@ -1,25 +1,46 @@
 //! Everything the windows show, and what each command does. No windows in here.
-use crate::settings::Settings;
+use crate::notice::{Kind, Notice};
+use crate::open::{self, Program, Target};
+use crate::settings::{Reminder, Settings};
+use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 use cli_core::cmd::{self, Cmd};
-use cli_core::notes::{self, Book};
+use cli_core::due::{Due, Plan};
+use cli_core::notes::{self, Book, Item};
 use cli_core::sync::{State as Saved, Store, Sync};
+use cli_core::when;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HELP: &str = "\
 task <text>, tasks
+task <text> fri 2pm         with when it is due
+task <text> every fri 2pm   to repeat it
 note <text>, notes, note del 1
-<words>              look for them
-undo                 the last change
-2400/3               work out a sum
-25.4mm in            convert units
-weight 2400x1200x6   plate, in mm
-box clock off        on, off, left, right, up, down
-size 120             text size
-transparency 20      see the desktop behind
-sync                 check the notes file now
-update               get the newest version
+<words>, #tag               look for them
+undo                        the last change
+today, tomorrow             what is due
+remind 3pm <what>, reminders, remind del 1
+timer 10, timer off
+event fri 2pm <what>        for your calendar
+2400/3                      work out a sum
+25.4mm in                   convert units
+weight 2400x1200x6          plate, in mm
+open <program, folder or site>, web <search>
+alias <word> = <program>, unalias <word>
+routine <word> = <command>, <command>
+routines, routine del <word>
+shortcut ctrl+alt+t = <command>, shortcuts
+save                        the text selected in another program
+export text, word or csv
+box clock off               on, off, left, right, up, down
+panel                       tasks at the edge of the screen
+panel left, right, front, back
+background black, green, colour or image
+size 120                    text size
+transparency 20             see the desktop behind
+sync                        check the notes file now
+update                      get the newest version
 options, version, quit";
 
 pub fn now() -> i64 {
@@ -37,6 +58,7 @@ pub struct State {
     /// The file as it was when last looked at, to notice when a sync app changes it.
     seen: Option<(SystemTime, u64)>,
     looked: i64,
+    pub programs: Vec<Program>,
     /// What to say about a newer version, if there is one.
     pub update: Option<String>,
 }
@@ -45,7 +67,16 @@ pub struct State {
 pub struct Row {
     id: String,
     text: String,
+    /// Shown as ticked. One that repeats is, for the rest of the day.
     done: bool,
+    /// Goes when the ticked ones are cleared.
+    over: bool,
+    pinned: bool,
+    /// When it is due, in words.
+    due: Option<String>,
+    late: bool,
+    repeats: bool,
+    tags: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +91,7 @@ pub struct View {
     warn: bool,
     settings: Settings,
     file: Option<String>,
+    tags: Vec<String>,
     update: Option<String>,
     version: &'static str,
 }
@@ -73,6 +105,52 @@ pub struct Reply {
     /// Notes or tasks were changed, so the quick prompt has done its job.
     pub done: bool,
     pub quit: bool,
+    /// What the windows still have to do about it.
+    #[serde(skip)]
+    pub acts: Vec<Act>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    Open(Target),
+    /// A calendar file to hand to the calendar program.
+    Calendar(String),
+    /// Choose a picture, for a background of this kind.
+    Picture(String),
+    Export(String),
+    Panel,
+    Shortcuts,
+    Save,
+}
+
+pub fn here() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+fn local(at: i64) -> NaiveDateTime {
+    DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local).naive_local()
+}
+/// A time that is skipped when the clocks go forward counts as an hour later.
+fn millis(t: NaiveDateTime) -> i64 {
+    let at = |t| Local.from_local_datetime(&t).earliest();
+    at(t).or_else(|| at(t + TimeDelta::hours(1))).map_or(0, |t| t.timestamp_millis())
+}
+fn stamp(t: NaiveDateTime) -> String {
+    t.format("%a %H:%M").to_string().to_lowercase()
+}
+/// "due today 14:00", or "next tomorrow" for one that has been ticked for today.
+fn due_words(i: &Item, now: NaiveDateTime) -> Option<String> {
+    let due = i.due().filter(|_| !i.done)?;
+    let p = Plan {
+        text: String::new(),
+        due: Some(due),
+        repeat: i.repeat(),
+    };
+    let w = p.words(now);
+    Some(if i.resting(now.date()) {
+        format!("next {}", w.trim_start_matches("due "))
+    } else {
+        w
+    })
 }
 
 fn say(text: impl Into<String>) -> Reply {
@@ -94,6 +172,15 @@ fn show(what: &'static str) -> Reply {
         ..Default::default()
     }
 }
+fn act(text: impl Into<String>, a: Act) -> Reply {
+    Reply {
+        text: text.into(),
+        // The quick prompt can go, since something else opens.
+        done: matches!(a, Act::Open(_) | Act::Calendar(_)),
+        acts: vec![a],
+        ..Default::default()
+    }
+}
 
 impl State {
     pub fn open(dir: &Path) -> std::io::Result<Self> {
@@ -110,18 +197,26 @@ impl State {
             problem: None,
             seen: None,
             looked: 0,
+            programs: vec![],
             update: None,
         })
     }
 
     pub fn view(&self) -> View {
+        let now = here();
         let rows = |note| {
             notes::live(&self.book.items, note)
                 .into_iter()
                 .map(|i| Row {
                     id: i.id.clone(),
                     text: i.text.clone(),
-                    done: i.done,
+                    done: i.ticked(now.date()),
+                    over: i.done,
+                    pinned: i.pinned(),
+                    due: due_words(i, now),
+                    late: !i.done && i.due().is_some_and(|d| d.late(now)),
+                    repeats: i.repeat().is_some(),
+                    tags: notes::tags(&i.text).into_iter().collect(),
                 })
                 .collect::<Vec<_>>()
         };
@@ -141,6 +236,11 @@ impl State {
             warn: self.problem.is_some() || matches!(state, Saved::Failed(..)),
             settings: self.settings.clone(),
             file: self.settings.file.as_ref().map(|p| p.display().to_string()),
+            tags: {
+                let l = self.book.items.iter().filter(|i| !i.gone && !i.done);
+                let l: std::collections::BTreeSet<String> = l.flat_map(|i| notes::tags(&i.text)).collect();
+                l.into_iter().collect()
+            },
             update: self.update.clone(),
             version: env!("CARGO_PKG_VERSION"),
         }
@@ -153,7 +253,7 @@ impl State {
             done: true,
             ..Default::default()
         };
-        match cmd::parse(q) {
+        match self.understand(q) {
             Cmd::Help => Reply {
                 text: HELP.into(),
                 show: Some("help"),
@@ -184,8 +284,10 @@ impl State {
                 done(format!("saved: {t}"))
             }
             Cmd::Task(t) => {
-                self.edit_book(|b, now| b.add(false, &t, now));
-                done(format!("task added: {t}"))
+                let p = Plan::split(&t, here());
+                self.edit_book(|b, now| b.add_task(&p, now));
+                let when = p.words(here());
+                done(format!("task added: {}{}{when}", p.text, if when.is_empty() { "" } else { ", " }))
             }
             Cmd::NoteDelete(n) => {
                 let found = n
@@ -216,10 +318,429 @@ impl State {
             Cmd::Sum(None) => warn("That sum is not complete."),
             Cmd::Usage(s) => warn(format!("Use: {s}")),
             Cmd::PhoneOnly(w) => warn(format!("{w} only works on the phone.")),
-            Cmd::Later(w) => warn(format!("{w} is not in this version yet.")),
             Cmd::Find(s) if s.is_empty() => Reply::default(),
-            Cmd::Find(_) => show("find"),
+            Cmd::Find(s) => {
+                if self.knows(&s) {
+                    show("find")
+                } else {
+                    self.open_it(&s)
+                }
+            }
+            Cmd::Open(s) => self.open_it(&s),
+            Cmd::Web(s) => act(format!("looking for {s}"), Act::Open(open::search(&s))),
+            Cmd::Timer(n) => {
+                self.settings.timer = now() + (n * 60_000.0) as i64;
+                self.settings.timer_rang = false;
+                let n = format!("{n:.2}");
+                self.save_settings(format!("timer set for {} min", n.trim_end_matches('0').trim_end_matches('.')))
+            }
+            Cmd::TimerOff => {
+                self.settings.timer = 0;
+                self.save_settings("timer off".into())
+            }
+            Cmd::Remind(s) => match when::read_time(&s, here()) {
+                Some((at, what)) if !what.trim().is_empty() => {
+                    let text = format!("{}: {what}", stamp(at));
+                    self.settings.reminders.push(Reminder { at: millis(at), what });
+                    self.settings.reminders.sort_by_key(|r| r.at);
+                    Reply {
+                        done: true,
+                        ..self.save_settings(text)
+                    }
+                }
+                _ => warn(format!("Use: {}", cmd::REMIND)),
+            },
+            Cmd::Reminders => {
+                let l: Vec<String> = (1..)
+                    .zip(&self.settings.reminders)
+                    .map(|(n, r)| format!("{n}. {} {}", stamp(local(r.at)), r.what))
+                    .collect();
+                say(if l.is_empty() {
+                    "No reminders. Type remind 3pm <what>.".into()
+                } else {
+                    l.join("\n")
+                })
+            }
+            Cmd::RemindDelete(n) => {
+                if !(1..=self.settings.reminders.len()).contains(&n) {
+                    return warn(format!("There is no reminder {n}."));
+                }
+                let r = self.settings.reminders.remove(n - 1);
+                self.save_settings(format!("deleted: {}", r.what))
+            }
+            Cmd::Agenda { tomorrow } => self.agenda(tomorrow),
+            Cmd::Event(s) => {
+                let t = here();
+                let Some(e) = when::read(&s, t) else {
+                    return warn(format!("Use: {}", cmd::EVENT));
+                };
+                let day = e.start.format("%a %-d %b").to_string().to_lowercase();
+                let time = match e.end {
+                    Some(end) => format!("{} to {}", e.start.format("%H:%M"), end.format("%H:%M")),
+                    None => "all day".into(),
+                };
+                let utc = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+                let file = when::calendar(&e, &format!("{}@cli-desktop", now()), &utc);
+                act(format!("{day}, {time}: {}\nSave it in the calendar.", e.what), Act::Calendar(file))
+            }
+            Cmd::Routines => {
+                let l: Vec<String> = self.settings.routines.keys().map(|w| format!("{w}: {}", self.steps(w))).collect();
+                say(if l.is_empty() {
+                    "No routines yet. One word can run several commands:\nroutine <word> = <command>, <command>".into()
+                } else {
+                    l.join("\n")
+                })
+            }
+            Cmd::ShowRoutine(w) if self.settings.routines.contains_key(&w) => say(format!("{w} runs: {}", self.steps(&w))),
+            Cmd::ShowRoutine(w) => warn(format!("There is no routine {w}. Use: {}", cmd::ROUTINE)),
+            Cmd::DeleteRoutine(w) => match self.settings.routines.remove(&w) {
+                Some(_) => self.save_settings(format!("deleted routine {w}")),
+                None => warn(format!("There is no routine {w}.")),
+            },
+            Cmd::NewRoutine(w, l) => self.new_routine(w, l),
+            Cmd::RunRoutine(w) => self.run_routine(&w),
+            Cmd::Alias(w, what) => {
+                if !matches!(self.understand(&w), Cmd::Find(_)) && !self.settings.aliases.contains_key(&w) {
+                    return warn(format!("{w} already does something. Pick another word."));
+                }
+                let Some(t) = self.target(&what) else {
+                    return warn(format!("Not found: {what}"));
+                };
+                let text = format!("{w} now opens {}", t.words());
+                self.settings.aliases.insert(w, what);
+                self.save_settings(text)
+            }
+            Cmd::Unalias(w) => match self.settings.aliases.remove(&w) {
+                Some(_) => self.save_settings(format!("removed {w}")),
+                None => warn(format!("There is no alias {w}.")),
+            },
+            Cmd::Shortcuts => {
+                let l: Vec<String> = self.settings.shortcuts.iter().map(|(k, c)| format!("{k}: {c}")).collect();
+                say(if l.is_empty() {
+                    format!("No shortcuts yet. Use: {}", cmd::SHORTCUT)
+                } else {
+                    l.join("\n")
+                })
+            }
+            Cmd::NewShortcut(k, c) => {
+                if ["ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+alt+space"].contains(&k.as_str()) {
+                    return warn(format!("{k} already does something. Pick another."));
+                }
+                if let Some(wrong) = self.wrong(&c) {
+                    return warn(wrong);
+                }
+                let text = format!("{k} runs: {c}");
+                self.settings.shortcuts.insert(k, c);
+                Reply {
+                    acts: vec![Act::Shortcuts],
+                    ..self.save_settings(text)
+                }
+            }
+            Cmd::DeleteShortcut(k) => match self.settings.shortcuts.remove(&k) {
+                Some(_) => Reply {
+                    acts: vec![Act::Shortcuts],
+                    ..self.save_settings(format!("deleted shortcut {k}"))
+                },
+                None => warn(format!("There is no shortcut {k}.")),
+            },
+            Cmd::Background(m) if m == "image" => {
+                let kind = if self.settings.background == "black" {
+                    "green".into()
+                } else {
+                    self.settings.background.clone()
+                };
+                act("", Act::Picture(kind))
+            }
+            Cmd::Background(m) if m != "black" && self.settings.picture == 0 => act("", Act::Picture(m)),
+            Cmd::Background(m) => {
+                let text = format!("background {m}");
+                self.settings.background = m;
+                self.save_settings(text)
+            }
+            Cmd::Panel(w) => {
+                let p = &mut self.settings.panel;
+                match w.as_str() {
+                    "" => p.on = !p.on,
+                    "on" | "off" => p.on = w == "on",
+                    "left" | "right" => (p.on, p.left) = (true, w == "left"),
+                    _ => (p.on, p.back) = (true, w == "back"),
+                }
+                let text = match (p.on, p.back) {
+                    (false, _) => "panel off".into(),
+                    (_, back) => {
+                        format!(
+                            "panel on the {}, {} other windows",
+                            if p.left { "left" } else { "right" },
+                            if back { "under" } else { "over" }
+                        )
+                    }
+                };
+                Reply {
+                    acts: vec![Act::Panel],
+                    ..self.save_settings(text)
+                }
+            }
+            Cmd::Export(k) => act("", Act::Export(k)),
+            Cmd::Save => act("", Act::Save),
         }
+    }
+
+    /// A command, with the user's own words for things read too.
+    fn understand(&self, q: &str) -> Cmd {
+        let w = q.trim().to_lowercase();
+        if self.settings.routines.contains_key(&w) {
+            return Cmd::RunRoutine(w);
+        }
+        match self.settings.aliases.get(&w) {
+            Some(a) => Cmd::Open(a.clone()),
+            None => cmd::parse(q),
+        }
+    }
+
+    /// Whether some note or task has every one of these words.
+    fn knows(&self, s: &str) -> bool {
+        let l = s.to_lowercase();
+        let has = |i: &Item| l.split_whitespace().all(|w| i.text.to_lowercase().contains(w));
+        self.book.items.iter().any(|i| !i.gone && has(i))
+    }
+
+    /// What to look for in the notes and tasks, if this is not a command.
+    pub fn searched(&self, q: &str) -> Option<String> {
+        match self.understand(q) {
+            Cmd::Find(s) if !s.is_empty() => Some(s),
+            _ => None,
+        }
+    }
+
+    /// What to show while typing, for anything that can be worked out without changing something, and whether it is
+    /// an answer to keep.
+    pub fn preview(&self, q: &str) -> Option<(String, bool)> {
+        let cmd = self.understand(q);
+        let answer = matches!(cmd, Cmd::Say(_) | Cmd::Sum(_));
+        let text = match cmd {
+            Cmd::Task(t) => Some(Plan::split(&t, here()).words(here())).filter(|w| !w.is_empty()),
+            Cmd::Open(s) => self.target(&s).map(|t| format!("open {}", t.words())),
+            Cmd::RunRoutine(w) => Some(format!("runs: {}", self.steps(&w))),
+            Cmd::Say(_) | Cmd::Sum(_) => cmd::preview(q),
+            Cmd::Find(s) if s.len() > 1 && !self.knows(&s) => self.target(&s).map(|t| format!("open {}", t.words())),
+            _ => None,
+        };
+        text.map(|t| (t, answer))
+    }
+
+    fn target(&self, s: &str) -> Option<Target> {
+        let s = self.settings.aliases.get(&s.to_lowercase()).map_or(s, String::as_str);
+        open::find(s, &self.programs, std::env::home_dir().as_deref())
+    }
+
+    fn open_it(&self, s: &str) -> Reply {
+        match self.target(s) {
+            Some(t) => act(format!("opening {}", t.words()), Act::Open(t)),
+            None => warn(format!("Not found: {s}. Try help.")),
+        }
+    }
+
+    /// What is due that day. Today's has the overdue ones first.
+    fn agenda(&self, tomorrow: bool) -> Reply {
+        let (word, t) = (if tomorrow { "tomorrow" } else { "today" }, here());
+        let day = t.date() + TimeDelta::days(tomorrow.into());
+        let mut l: Vec<(Due, &Item)> = notes::live(&self.book.items, false)
+            .into_iter()
+            .filter(|i| !i.ticked(t.date()))
+            .filter_map(|i| Some((i.due()?, i)))
+            .filter(|(d, _)| d.at.date() == day || !tomorrow && d.at.date() < day)
+            .collect();
+        l.sort_by_key(|(d, _)| d.at);
+        if l.is_empty() {
+            return say(format!("Nothing on {word}."));
+        }
+        let line = |(d, i): &(Due, &Item)| {
+            let when = if d.late(t) {
+                "overdue".into()
+            } else if d.timed {
+                d.at.format("%H:%M").to_string()
+            } else {
+                "due".into()
+            };
+            format!("[ ] {}  {when}", i.text)
+        };
+        say(format!("{word}\n{}", l.iter().map(line).collect::<Vec<_>>().join("\n")))
+    }
+
+    fn steps(&self, w: &str) -> String {
+        let l = self.settings.routines.get(w).cloned().unwrap_or_default();
+        l.join(if l.iter().any(|s| s.contains(',')) { "; " } else { ", " })
+    }
+
+    /// Why something can't be run later on, so that the user can put it right now.
+    fn wrong(&self, q: &str) -> Option<String> {
+        match self.understand(q) {
+            Cmd::Usage(u) => Some(format!("{q} needs more. Use: {u}")),
+            Cmd::PhoneOnly(w) => Some(format!("{w} only works on the phone.")),
+            Cmd::Open(s) | Cmd::Find(s) if self.target(&s).is_none() => {
+                Some(format!("Not found: {q}. If a command has a comma in it, put ; between the commands."))
+            }
+            _ => None,
+        }
+    }
+
+    fn new_routine(&mut self, w: String, l: Vec<String>) -> Reply {
+        let taken = !matches!(cmd::parse(&w), Cmd::Find(_)) || self.settings.aliases.contains_key(&w);
+        if taken || self.programs.iter().any(|p| p.name.eq_ignore_ascii_case(&w)) {
+            return warn(format!("{w} already does something. Pick another word."));
+        }
+        for q in &l {
+            let another = matches!(
+                self.understand(q),
+                Cmd::RunRoutine(_) | Cmd::NewRoutine(..) | Cmd::DeleteRoutine(_) | Cmd::ShowRoutine(_)
+            );
+            if another || q.to_lowercase() == w {
+                return warn(format!("A routine can't use another routine: {q}"));
+            }
+            if let Some(why) = self.wrong(q) {
+                return warn(why);
+            }
+        }
+        self.settings.routines.insert(w.clone(), l);
+        let text = format!("{w} runs: {}", self.steps(&w));
+        self.save_settings(text)
+    }
+
+    /// Runs each command, and gives the answers under each other.
+    fn run_routine(&mut self, w: &str) -> Reply {
+        let mut all = say(w);
+        for q in self.settings.routines.get(w).cloned().unwrap_or_default() {
+            let r = match self.understand(&q) {
+                Cmd::RunRoutine(_) => warn(format!("{q} is a routine, so it was left out.")),
+                // The words may be in a note by now, but the program was meant.
+                Cmd::Find(s) => self.open_it(&s),
+                _ => self.run(&q),
+            };
+            if !r.text.is_empty() {
+                all.text.push('\n');
+                all.text.push_str(&r.text);
+            }
+            all.warn |= r.warn;
+            all.quit |= r.quit;
+            all.show = r.show.or(all.show);
+            all.acts.extend(r.acts);
+        }
+        all
+    }
+
+    /// Changes one note or task. Gives back whether it did, and what to say about it.
+    pub fn change(&mut self, what: &str, id: &str, text: &str) -> (bool, String) {
+        let t = here();
+        if what == "due" {
+            let clear = text.trim().is_empty() || text.trim().eq_ignore_ascii_case("none");
+            let p = Plan::typed(text, t);
+            if p.is_none() && !clear {
+                return (false, "Try fri 2pm, every fri or none.".into());
+            }
+            let p = if clear { None } else { p };
+            return (self.edit_book(|b, now| b.plan(id, p.as_ref(), now)), String::new());
+        }
+        let done = self.edit_book(|b, now| match what {
+            "tick" => b.tick(id, now, t),
+            "delete" => b.delete(id, now),
+            "edit" => b.edit(id, text, now),
+            "clear" => b.clear_ticked(now),
+            "pin" => b.pin(id, now),
+            "up" => b.shift(id, -1, now, t.date()),
+            "down" => b.shift(id, 1, now, t.date()),
+            _ => false,
+        });
+        let i = self.book.items.iter().find(|i| i.id == id && what == "tick");
+        let next = i.filter(|i| i.repeat().is_some() && !i.done && i.resting(t.date())).and_then(Item::due);
+        (
+            done,
+            next.map_or(String::new(), |d| format!("done, next {}", d.words(t).trim_start_matches("due "))),
+        )
+    }
+
+    /// Whatever has come due since the last time. One that was missed while the computer was off comes up now.
+    pub fn ring(&mut self) -> Vec<Notice> {
+        let t = now();
+        let mut l = vec![];
+        let alert = |title: &str, body: &str| Notice {
+            title: title.into(),
+            body: body.into(),
+            kind: Kind::Alert,
+        };
+        let s = &mut self.settings;
+        if s.timer > 0 && s.timer <= t && !s.timer_rang {
+            s.timer_rang = true;
+            l.push(alert("Timer done", ""));
+        }
+        s.reminders.retain(|r| {
+            if r.at <= t {
+                l.push(alert(&r.what, &format!("reminder, {}", stamp(local(r.at)))));
+            }
+            r.at > t
+        });
+        let first = s.due_seen == 0;
+        let mut due = false;
+        if first {
+            s.due_seen = t;
+        } else if s.due_alerts {
+            for i in notes::live(&self.book.items, false) {
+                let Some(d) = i.due().filter(|d| d.timed && !i.done) else { continue };
+                if (s.due_seen + 1..=t).contains(&millis(d.at)) {
+                    due = true;
+                    l.push(Notice {
+                        title: i.text.clone(),
+                        body: "due now".into(),
+                        kind: Kind::Due(i.id.clone(), d.to_string()),
+                    });
+                }
+            }
+        }
+        if due {
+            s.due_seen = t;
+        }
+        if first || !l.is_empty() {
+            self.save_settings(String::new());
+        }
+        l
+    }
+
+    /// A button on a notification. If the task has changed since, for example on the phone, it is left alone.
+    pub fn pressed(&mut self, id: &str, due: &str, what: &str) {
+        let same = |i: &Item| i.id == id && !i.gone && !i.done && i.due().is_some_and(|d| d.to_string() == due);
+        if !self.book.items.iter().any(same) {
+            return;
+        }
+        if what == "done" {
+            self.change("tick", id, "");
+        } else if what == "later" {
+            let at = here() + TimeDelta::hours(1);
+            let p = Plan {
+                text: String::new(),
+                due: Some(Due {
+                    at: at.with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(at),
+                    timed: true,
+                }),
+                repeat: None,
+            };
+            self.edit_book(|b, now| b.plan(id, Some(&p), now));
+        }
+    }
+
+    pub fn alerts(&mut self, on: bool) {
+        self.settings.due_alerts = on;
+        // Not for everything that came due while it was off.
+        self.settings.due_seen = now();
+        self.save_settings(String::new());
+    }
+
+    pub fn picture(&mut self, kind: &str) -> Reply {
+        self.settings.picture = now();
+        self.settings.background = kind.into();
+        self.save_settings(format!("background {kind}"))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     fn answer(&mut self, q: &str, a: String) -> Reply {
@@ -362,6 +883,109 @@ mod tests {
         assert_eq!(d.0.run("plate").show, Some("find"));
         let again = State::open(&d.1).unwrap().view();
         assert_eq!((again.tasks.len(), again.notes.len()), (1, 1), "still there after a restart");
+    }
+
+    #[test]
+    fn due_and_repeating() {
+        let mut d = desk("due");
+        assert_eq!(d.0.run("task sweep #shop every day").text, "task added: sweep #shop, due today, every day");
+        d.0.run("task bolts tomorrow");
+        let id = |d: &Desk, n: usize| d.0.view().tasks[n].id.clone();
+        let sweep = id(&d, 0);
+        assert_eq!(d.0.run("today").text, "today\n[ ] sweep #shop  due");
+        assert_eq!(d.0.run("tomorrow").text, "tomorrow\n[ ] bolts  due");
+        assert_eq!(d.0.change("tick", &sweep, ""), (true, "done, next tomorrow".into()));
+        let v = d.0.view();
+        let last = v.tasks.last().unwrap();
+        assert!(last.done && !last.over && last.due.as_deref() == Some("next tomorrow, every day"));
+        assert_eq!(v.tags, ["#shop"]);
+        assert_eq!(d.0.run("today").text, "Nothing on today.");
+        assert!(!d.0.change("due", &sweep, "nonsense").0);
+        assert!(d.0.change("due", &sweep, "none").0 && !d.0.view().tasks.iter().any(|t| t.repeats));
+    }
+
+    #[test]
+    fn ringing() {
+        let mut d = desk("ring");
+        assert!(d.0.ring().is_empty());
+        d.0.settings.due_seen -= 3_600_000;
+        let soon = here() - TimeDelta::minutes(2);
+        let p = |text: &str, repeat| Plan {
+            text: text.into(),
+            due: Some(Due {
+                at: soon.with_second(0).unwrap().with_nanosecond(0).unwrap(),
+                timed: true,
+            }),
+            repeat,
+        };
+        let day = cli_core::due::Repeat::Days(1);
+        d.0.edit_book(|b, now| b.add_task(&p("once", None), now) && b.add_task(&p("daily", Some(day)), now));
+        let l = d.0.ring();
+        assert_eq!(l.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["once", "daily"]);
+        assert!(d.0.ring().is_empty(), "only once");
+        let press = |d: &mut Desk, n: usize, what| {
+            let Kind::Due(id, due) = &l[n].kind else { panic!() };
+            d.0.pressed(id, due, what)
+        };
+        press(&mut d, 1, "later");
+        let v = d.0.view();
+        assert!(v.tasks.iter().any(|t| t.text == "daily" && t.repeats && !t.done && !t.late));
+        press(&mut d, 1, "done");
+        assert!(!d.0.view().tasks.iter().any(|t| t.done), "it has changed since");
+        press(&mut d, 0, "done");
+        assert!(d.0.view().tasks.iter().any(|t| t.text == "once" && t.over));
+
+        assert_eq!(d.0.run("timer 2.50").text, "timer set for 2.5 min");
+        assert!(d.0.ring().is_empty());
+        d.0.settings.timer = now() - 1;
+        assert_eq!(d.0.ring()[0].title, "Timer done");
+        assert!(d.0.ring().is_empty());
+        assert!(d.0.run("remind 20m tea").text.ends_with(": tea"));
+        assert!(d.0.run("reminders").text.starts_with("1. "));
+        d.0.settings.reminders[0].at = now() - 1;
+        assert_eq!(d.0.ring()[0].title, "tea");
+        assert_eq!(d.0.run("reminders").text, "No reminders. Type remind 3pm <what>.");
+        assert!(d.0.run("remind 6 eggs").text.starts_with("Use: remind"));
+    }
+
+    #[test]
+    fn routines_words_and_shortcuts() {
+        let mut d = desk("routines");
+        let p = |n: &str| Program { name: n.into(), id: n.into() };
+        d.0.programs = vec![p("Outlook"), p("Firefox")];
+        assert_eq!(d.0.run("routine work = 1+1, outlook, today").text, "work runs: 1+1, outlook, today");
+        let r = d.0.run("work");
+        assert_eq!(r.text, "work\n= 2\nopening Outlook\nNothing on today.");
+        assert_eq!(r.acts, [Act::Open(Target::Program(p("Outlook")))]);
+        for (q, want) in [
+            ("routine later = work", "A routine can't use another routine: work"),
+            ("routine note = 1+1", "note already does something. Pick another word."),
+            ("routine firefox = 1+1", "firefox already does something. Pick another word."),
+            ("routine x = timer", "timer needs more. Use: timer <minutes>, up to 1440, or timer off"),
+            ("routine x = torch", "torch only works on the phone."),
+            ("alias web2 = firefox", "web2 now opens Firefox"),
+            ("web2", "opening Firefox"),
+            ("firefox", "opening Firefox"),
+            ("nothing like it", "Not found: nothing like it. Try help."),
+            ("shortcut ctrl+alt+w = work", "ctrl+alt+w runs: work"),
+            ("shortcut ctrl+z = work", "ctrl+z already does something. Pick another."),
+            ("shortcuts", "ctrl+alt+w: work"),
+            ("shortcut del ctrl+alt+w", "deleted shortcut ctrl+alt+w"),
+            (
+                "event site meeting",
+                "Use: event fri 2pm <what>, event 12 jan 9am-11am <what>, or event tomorrow <what> for the whole day",
+            ),
+            ("panel left", "panel on the left, over other windows"),
+            ("panel", "panel off"),
+            ("routine del work", "deleted routine work"),
+        ] {
+            assert_eq!(d.0.run(q).text, want, "{q}");
+        }
+        assert!(d.0.run("event 12 jan 2pm-4pm site meeting").text.contains("14:00 to 16:00: site meeting"));
+        assert_eq!(d.0.run("background green").acts, [Act::Picture("green".into())]);
+        d.0.run("note firefox is slow");
+        assert_eq!(d.0.run("firefox").show, Some("find"), "notes come before programs");
+        assert_eq!(State::open(&d.1).unwrap().settings, d.0.settings);
     }
 
     #[test]

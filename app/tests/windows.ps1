@@ -48,5 +48,39 @@ Shot '5-after'
 Start-Process $exe
 Start-Sleep 3
 Must (@(Get-Process cli-desktop).Count -eq 1) 'only one runs at a time'
+# What is selected in another program becomes a note, and what was on the clipboard is still there after.
+Set-Clipboard 'was here before'
+$pad = Join-Path $dir 'words.txt'
+'picked in notepad' | Set-Content -NoNewline $pad
+$np = Start-Process notepad $pad -PassThru
+Start-Sleep 4
+Press '^a'
+Press '^%n'
+Start-Sleep 5
+Shot '6-saved'
+Must ((Texts) -contains 'picked in notepad') 'selected text is saved as a note'
+Must ((Get-Clipboard) -eq 'was here before') 'the clipboard is put back'
+Stop-Process $np.Id -ErrorAction SilentlyContinue
+Start-Process $exe
+Start-Sleep 2
+Press 'task ring the coater fri 2pm{ENTER}'
+Press 'panel{ENTER}'
+Press 'shortcut ctrl{+}alt{+}t = task from a shortcut{ENTER}'
+Start-Sleep 2
+Must ((Get-Content -Raw $file) -match '"due":"\d{4}-\d\d-\d\dT14:00"') 'a task can be due at a time'
+Shot '7-panel'
+Press '^%t'
+Start-Sleep 4
+Must ((Texts) -contains 'from a shortcut') 'a shortcut of the user runs a command'
+Press 'alias pad = notepad{ENTER}'
+$before = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
+Press 'pad{ENTER}'
+Start-Sleep 4
+Shot '8-opened'
+$now = @(Get-Process notepad -ErrorAction SilentlyContinue)
+Must ($now.Count -gt $before) 'a program opens by name'
+$now | Stop-Process
+Start-Process $exe
+Start-Sleep 2
 Press 'quit{ENTER}'
 Must ($app.WaitForExit(5000)) 'quit closes it'

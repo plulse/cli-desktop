@@ -6,18 +6,18 @@ let picked = -1
 let said = null
 let turn = 0
 
-const fit = () => call('fit_quick', { height: Math.ceil(document.getElementById('quick').getBoundingClientRect().height) })
+const fit = () => call('fit', { height: Math.ceil(document.getElementById('quick').getBoundingClientRect().height) })
 const close = () => { turn++; call('hide_quick') }
 
 function draw() {
   out.replaceChildren()
   if (said) out.append(make('div', { className: 'answer' + (said.warn ? ' warn' : ''), textContent: said.text }))
   hits.forEach((h, i) => {
-    const r = make('div', { className: 'row' + (h.done ? ' done' : '') + (i === picked ? ' on' : '') }, make('span', { textContent: h.kind === 'tasks' ? mark(h) : '  -' }), make('span', { className: 'text', textContent: h.text.split('\n')[0] }))
+    const r = make('div', { className: 'row' + (h.done ? ' done' : '') + (i === picked ? ' on' : '') }, make('span', { textContent: { tasks: mark(h), notes: '  -', programs: '  >' }[h.kind] }), words(h, h.text.split('\n')[0]))
     r.onclick = () => { picked = i; pick() }
     out.append(r)
   })
-  const hint = said?.answer ? 'enter: keep the answer   ctrl+c: copy it' : hits.length ? 'down: choose   enter: tick a task' : ''
+  const hint = said?.answer ? 'enter: keep the answer   ctrl+c: copy it' : hits.length ? 'down: choose   enter: tick or open' : ''
   if (hint) out.append(make('div', { className: 'hint', textContent: hint }))
   fit()
 }
@@ -25,27 +25,29 @@ function draw() {
 async function look_up() {
   const mine = ++turn
   const q = prompt.value
-  const [answer, words] = await Promise.all([call('preview', { q }), call('searched', { q })])
+  const [answer, seek, programs] = await Promise.all([call('preview', { q }), call('searched', { q }), call('programs', { q })])
   if (mine !== turn) return
-  said = answer ? { text: answer, answer: true } : null
+  // A program to open is in the list already.
+  said = answer && !(seek && programs.length) ? { text: answer[0], answer: answer[1] } : null
   picked = -1
-  hits = words ? ['tasks', 'notes'].flatMap(kind => view[kind].filter(t => found(t.text, words)).map(t => ({ ...t, kind }))).slice(0, 6) : []
+  hits = seek ? ['tasks', 'notes'].flatMap(kind => view[kind].filter(t => found(t, seek)).map(t => ({ ...t, kind }))).slice(0, 6).concat(programs.map(text => ({ text, kind: 'programs' }))) : []
   draw()
 }
 prompt.oninput = look_up
 
 async function pick() {
   const h = hits[picked]
+  if (h.kind === 'programs') { said = await call('run', { q: `open ${h.text}` }); return said.warn ? draw() : close() }
   if (h.kind === 'notes') { call('show_main', { show: '' }); return close() }
   const did = await call('change', { what: 'tick', id: h.id, text: '' })
   view = await call('view')
   await look_up()
-  if (!did) { said = { text: REPEATS, warn: true }; draw() }
+  if (did.text) { said = { text: did.text, warn: !did.done }; draw() }
 }
 
-async function enter() {
-  if (picked >= 0) return pick()
-  const q = prompt.value.trim()
+async function enter(command) {
+  if (picked >= 0 && !command) return pick()
+  const q = command ?? prompt.value.trim()
   if (!q) return close()
   const r = await call('run', { q })
   if (r.show === 'find') {
@@ -67,7 +69,9 @@ async function enter() {
 
 document.onkeydown = async e => {
   const done = () => e.preventDefault()
-  if (e.key === 'Escape') { done(); close() }
+  const command = own(e)
+  if (command) { done(); enter(command) }
+  else if (e.key === 'Escape') { done(); close() }
   else if (e.key === 'Enter' && !e.isComposing) { done(); enter() }
   else if (e.key === 'ArrowDown') { done(); if (hits.length) { picked = Math.min(picked + 1, hits.length - 1); draw() } }
   else if (e.key === 'ArrowUp') {

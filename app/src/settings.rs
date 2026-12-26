@@ -1,6 +1,7 @@
 //! What this computer remembers besides notes. None of it goes in the shared file.
 use cli_core::cmd::BOXES;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -14,6 +15,38 @@ pub struct Settings {
     pub transparency: u8,
     /// The boxes in the left and right columns, from the top. One in neither is off.
     pub columns: [Vec<String>; 2],
+    /// black, green or colour. The last two show the user's picture, in shades of green or as it is.
+    pub background: String,
+    /// When the picture was chosen, or 0 without one.
+    pub picture: i64,
+    pub panel: Panel,
+    pub routines: BTreeMap<String, Vec<String>>,
+    pub aliases: BTreeMap<String, String>,
+    pub shortcuts: BTreeMap<String, String>,
+    /// Whether this computer says when a task with a time comes due.
+    pub due_alerts: bool,
+    /// When it last did, so that none is missed or repeated.
+    pub due_seen: i64,
+    pub reminders: Vec<Reminder>,
+    /// When the timer ends, or 0.
+    pub timer: i64,
+    pub timer_rang: bool,
+}
+
+/// The tasks at the edge of the screen.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub struct Panel {
+    pub on: bool,
+    pub left: bool,
+    /// Under other windows instead of over them.
+    pub back: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Reminder {
+    pub at: i64,
+    pub what: String,
 }
 
 impl Default for Settings {
@@ -24,13 +57,35 @@ impl Default for Settings {
             size: 100,
             transparency: 0,
             columns: [l(&["tasks"]), l(&["clock", "notes", "answers"])],
+            background: "black".into(),
+            picture: 0,
+            panel: Panel::default(),
+            routines: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
+            due_alerts: true,
+            due_seen: 0,
+            reminders: vec![],
+            timer: 0,
+            timer_rang: false,
         }
     }
 }
 
 impl Settings {
     pub fn load(path: &Path) -> Self {
-        let mut s: Settings = fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut s = match fs::read_to_string(path).map(|t| serde_json::from_str(&t)) {
+            Ok(Ok(s)) => s,
+            Ok(Err(_)) => {
+                // Routines and reminders are worth keeping, even in a file that has to be put right by hand.
+                let _ = fs::copy(path, path.with_extension("damaged"));
+                Settings::default()
+            }
+            Err(_) => Settings::default(),
+        };
+        if !["black", "green", "colour"].contains(&s.background.as_str()) || s.picture == 0 {
+            s.background = "black".into();
+        }
         s.size = s.size.clamp(70, 200);
         s.transparency = s.transparency.min(100);
         let mut seen = vec![];
@@ -114,6 +169,7 @@ mod tests {
         assert_eq!(Settings::load(&p), s);
         fs::write(&p, "{\"size\":").unwrap();
         assert_eq!(Settings::load(&p), Settings::default());
+        assert_eq!(fs::read_to_string(p.with_extension("damaged")).unwrap(), "{\"size\":");
         fs::remove_dir_all(dir).unwrap();
     }
 }

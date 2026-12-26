@@ -1,7 +1,7 @@
 //! The cases in notes-format/ that every app sharing the file has to pass.
+use chrono::NaiveDateTime;
 use cli_core::due::{Due, Repeat};
 use cli_core::notes::*;
-use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
 fn cases(f: &str) -> Vec<Value> {
@@ -44,7 +44,10 @@ fn at(v: &Value) -> NaiveDateTime {
 #[test]
 fn moving() {
     for c in cases("moves.json") {
-        let l: Vec<Value> = (0..).zip(c["places"].as_array().unwrap()).map(|(n, p)| json!({"id": format!("{n}"), "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false, "place": p})).collect();
+        let l: Vec<Value> = (0..)
+            .zip(c["places"].as_array().unwrap())
+            .map(|(n, p)| json!({"id": format!("{n}"), "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false, "place": p}))
+            .collect();
         let l = items(&json!(l));
         let (from, to) = (c["from"].as_u64().unwrap() as usize, c["to"].as_u64().unwrap() as usize);
         let new = moved(&live(&l, false), from, to);

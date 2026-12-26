@@ -110,7 +110,11 @@ fn repeating() {
     let details = |b: &Book| write(&b.items).split("\"deleted\":false").nth(1).unwrap().trim_end_matches("}]}").to_string();
     assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#);
     b.plan(&i, Plan::typed("wed 9am", noon()).as_ref(), 2);
-    assert_eq!(details(&b), r#","due":"2027-01-06T09:00","repeat":"1 week","slot":"2027-01-05""#, "just this one");
+    assert_eq!(
+        details(&b),
+        r#","due":"2027-01-06T09:00","repeat":"1 week","slot":"2027-01-05""#,
+        "just this one"
+    );
     b.plan(&i, Plan::typed("5 jan", noon()).as_ref(), 3);
     assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#, "moved back");
     b.tick(&i, 4, noon());
@@ -133,7 +137,10 @@ fn details_from_elsewhere_stay() {
     assert!(b.tick("a", 5, noon()) && !b.items[0].done);
     assert!(b.pin("a", 6) && b.edit("a", "bins out", 7));
     let s = write(&b.items);
-    assert!(s.contains(r#""due":"2027-01-05","new":["x",1],"pinned":true,"repeat":"1 week","slot":15}"#), "{s}");
+    assert!(
+        s.contains(r#""due":"2027-01-05","new":["x",1],"pinned":true,"repeat":"1 week","slot":15}"#),
+        "{s}"
+    );
 }
 
 #[test]

@@ -5,6 +5,13 @@ pub const PLATE: &str = "weight 2400x1200x6, then steel, stainless or alu, and a
 pub const TRANSPARENCY: &str = "transparency 0 to 100";
 pub const SIZE: &str = "size 70 to 200, where 100 is normal";
 pub const BOX: &str = "box <name> on, off, left, right, up or down";
+pub const ROUTINE: &str = "routine <word> = <command>, <command>. Use ; between them if one has a comma in it";
+pub const EVENT: &str = "event fri 2pm <what>, event 12 jan 9am-11am <what>, or event tomorrow <what> for the whole day";
+pub const REMIND: &str = "remind 3pm <what>, remind tomorrow 9am <what>, or remind 20m <what>";
+pub const TIMER: &str = "timer <minutes>, up to 1440, or timer off";
+pub const EXPORT: &str = "export text, export word or export csv";
+pub const PANEL: &str = "panel on, off, left, right, front or back";
+pub const SHORTCUT: &str = "shortcut ctrl+alt+t = <command>, or shortcut del ctrl+alt+t";
 pub const BOXES: [&str; 4] = ["tasks", "notes", "clock", "answers"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,8 +39,35 @@ pub enum Cmd {
     Usage(&'static str),
     /// A launcher command that needs a phone.
     PhoneOnly(String),
-    /// A launcher command that this app will have, but doesn't yet.
-    Later(String),
+    Timer(f64),
+    TimerOff,
+    Remind(String),
+    RemindDelete(usize),
+    Reminders,
+    /// What is due today, or tomorrow.
+    Agenda {
+        tomorrow: bool,
+    },
+    Event(String),
+    Routines,
+    NewRoutine(String, Vec<String>),
+    ShowRoutine(String),
+    DeleteRoutine(String),
+    /// Never read from what was typed: a routine's own word is turned into this later.
+    RunRoutine(String),
+    Background(String),
+    Open(String),
+    Web(String),
+    Alias(String, String),
+    Unalias(String),
+    Export(String),
+    /// Empty to turn it on or off.
+    Panel(String),
+    Shortcuts,
+    NewShortcut(String, String),
+    DeleteShortcut(String),
+    /// Saves the text that is selected in another program.
+    Save,
     /// Not a command, so it is something to look for.
     Find(String),
 }
@@ -59,6 +93,73 @@ pub fn parse(raw: &str) -> Cmd {
         ("transparency", true) => return Cmd::Usage(TRANSPARENCY),
         ("size", true) => return Cmd::Usage(SIZE),
         ("box" | "boxes", true) => return Cmd::Usage(BOX),
+        ("timer", true) => return Cmd::Usage(TIMER),
+        ("remind", true) => return Cmd::Usage(REMIND),
+        ("reminders", true) => return Cmd::Reminders,
+        ("today", true) => return Cmd::Agenda { tomorrow: false },
+        ("tomorrow", true) => return Cmd::Agenda { tomorrow: true },
+        ("event", true) => return Cmd::Usage(EVENT),
+        ("routine", true) => return Cmd::Usage(ROUTINE),
+        ("routines", true) => return Cmd::Routines,
+        ("background", true) => return Cmd::Options,
+        ("open", true) => return Cmd::Usage("open <program, folder or site>"),
+        ("web", true) => return Cmd::Usage("web <search>"),
+        ("alias", true) => return Cmd::Usage(ALIAS),
+        ("export", true) => return Cmd::Usage(EXPORT),
+        ("panel", true) => return Cmd::Panel(String::new()),
+        ("shortcuts", true) => return Cmd::Shortcuts,
+        ("shortcut", true) => return Cmd::Usage(SHORTCUT),
+        ("timer", false) if rest.eq_ignore_ascii_case("off") => return Cmd::TimerOff,
+        ("timer", false) => {
+            let n = rest.parse().ok().filter(|n: &f64| *n > 0.0 && *n <= 1440.0);
+            return n.map_or(Cmd::Usage(TIMER), Cmd::Timer);
+        }
+        ("remind", false) => {
+            return match rest.strip_prefix("del ").and_then(|n| n.trim().parse().ok()) {
+                Some(n) => Cmd::RemindDelete(n),
+                None => Cmd::Remind(rest.into()),
+            }
+        }
+        ("event", false) => return Cmd::Event(rest.into()),
+        ("routine", false) => return routine(rest),
+        ("background", false) => {
+            return match rest.to_lowercase().as_str() {
+                m @ ("black" | "green" | "colour" | "image") => Cmd::Background(m.into()),
+                "color" => Cmd::Background("colour".into()),
+                _ => Cmd::Usage("background black, green, colour or image"),
+            }
+        }
+        ("open", false) => return Cmd::Open(rest.into()),
+        ("web", false) => return Cmd::Web(rest.into()),
+        ("unalias", false) => return Cmd::Unalias(rest.to_lowercase()),
+        ("alias", false) => {
+            return match rest.split_once('=').map(|(a, b)| (a.trim(), b.trim())) {
+                Some((a, b)) if !a.is_empty() && !b.is_empty() && !a.contains(char::is_whitespace) => Cmd::Alias(a.to_lowercase(), b.into()),
+                _ => Cmd::Usage(ALIAS),
+            }
+        }
+        ("export", false) => {
+            return match rest.to_lowercase().as_str() {
+                k @ ("text" | "word" | "csv") => Cmd::Export(k.into()),
+                _ => Cmd::Usage(EXPORT),
+            }
+        }
+        ("panel", false) => {
+            return match rest.to_lowercase().as_str() {
+                w @ ("on" | "off" | "left" | "right" | "front" | "back") => Cmd::Panel(w.into()),
+                _ => Cmd::Usage(PANEL),
+            }
+        }
+        ("shortcut", false) => {
+            if let Some(k) = rest.strip_prefix("del ") {
+                return keys(k).map_or(Cmd::Usage(SHORTCUT), Cmd::DeleteShortcut);
+            }
+            return match rest.split_once('=').map(|(k, c)| (keys(k), c.trim())) {
+                Some((Some(k), c)) if !c.is_empty() => Cmd::NewShortcut(k, c.into()),
+                _ => Cmd::Usage(SHORTCUT),
+            };
+        }
+        ("save", true) => return Cmd::Save,
         ("note", false) => {
             // "note del 2" deletes the second one, but "note del the old ones" is a note.
             return match rest.strip_prefix("del ").and_then(|n| n.trim().parse().ok()) {
@@ -91,9 +192,6 @@ pub fn parse(raw: &str) -> Cmd {
         ("call" | "text" | "nav" | "alarm" | "wifi" | "bluetooth" | "data" | "kill" | "button" | "front" | "tile" | "fav" | "unfav" | "hide" | "move", _) => {
             return Cmd::PhoneOnly(word)
         }
-        ("timer" | "event" | "routine" | "background" | "remind" | "alias" | "unalias", _) => return Cmd::Later(word),
-        ("routines" | "reminders" | "today" | "tomorrow", true) => return Cmd::Later(word),
-        ("open" | "web", false) => return Cmd::Later(word),
         ("find", false) => return Cmd::Find(rest.into()),
         _ => {}
     }
@@ -104,6 +202,57 @@ pub fn parse(raw: &str) -> Cmd {
         return Cmd::Sum(calc::eval(q));
     }
     Cmd::Find(q.into())
+}
+
+const ALIAS: &str = "alias <word> = <program, folder or site>";
+
+fn routine(rest: &str) -> Cmd {
+    if let Some((name, all)) = rest.split_once('=') {
+        let name = name.trim().to_lowercase();
+        let steps: Vec<String> = all
+            .split(if all.contains(';') { ';' } else { ',' })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if name.is_empty() || name.contains(char::is_whitespace) || name == "del" || steps.is_empty() {
+            return Cmd::Usage(ROUTINE);
+        }
+        return Cmd::NewRoutine(name, steps);
+    }
+    let l = rest.to_lowercase();
+    match l.strip_prefix("del ") {
+        Some(w) => Cmd::DeleteRoutine(w.trim().into()),
+        None if l.contains(char::is_whitespace) => Cmd::Usage(ROUTINE),
+        None => Cmd::ShowRoutine(l),
+    }
+}
+
+/// A shortcut in one fixed form, such as "ctrl+alt+t". It needs ctrl, alt or super, or to be a function key,
+/// so that it can never get in the way of typing.
+pub fn keys(s: &str) -> Option<String> {
+    let l = s.to_lowercase();
+    let mut held = [false; 4];
+    let mut key = None;
+    for p in l.split('+').map(str::trim) {
+        match p {
+            "ctrl" | "control" => held[0] = true,
+            "alt" => held[1] = true,
+            "shift" => held[2] = true,
+            "super" | "win" | "meta" => held[3] = true,
+            _ if key.is_none() => key = Some(p),
+            _ => return None,
+        }
+    }
+    let key = key?;
+    let function = key.strip_prefix('f').and_then(|n| n.parse().ok()).is_some_and(|n: u8| (1..=24).contains(&n));
+    let named = ["space", "enter", "up", "down", "left", "right", "home", "end", "insert", "pageup", "pagedown"];
+    let plain = key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric());
+    if !(function || (plain || named.contains(&key)) && (held[0] || held[1] || held[3])) {
+        return None;
+    }
+    let mut out: Vec<&str> = ["ctrl", "alt", "shift", "super"].into_iter().zip(held).filter(|h| h.1).map(|h| h.0).collect();
+    out.push(key);
+    Some(out.join("+"))
 }
 
 fn percent(s: &str) -> Option<u16> {
@@ -146,10 +295,64 @@ mod tests {
         );
         assert_eq!(parse("box clock sideways"), Cmd::Usage(BOX));
         assert_eq!(parse("torch"), Cmd::PhoneOnly("torch".into()));
-        assert_eq!(parse("timer 10"), Cmd::Later("timer".into()));
+        assert_eq!(parse("timer 10"), Cmd::Timer(10.0));
+        assert_eq!(parse("timer off"), Cmd::TimerOff);
+        for bad in ["timer 0", "timer 1441", "timer x", "timer NaN", "timer inf"] {
+            assert_eq!(parse(bad), Cmd::Usage(TIMER), "{bad}");
+        }
+        assert_eq!(parse("alias Mail = outlook new"), Cmd::Alias("mail".into(), "outlook new".into()));
+        assert_eq!(parse("remind del 2"), Cmd::RemindDelete(2));
+        assert_eq!(parse("today bolts"), Cmd::Find("today bolts".into()));
+        assert_eq!(parse("background Color"), Cmd::Background("colour".into()));
         assert_eq!(parse("order plate"), Cmd::Find("order plate".into()));
         assert_eq!(parse("play store"), Cmd::Find("play store".into()));
         assert_eq!(parse(""), Cmd::Find("".into()));
+    }
+
+    #[test]
+    fn routines() {
+        let l = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse("routine Work = sync, open outlook,, today"),
+            Cmd::NewRoutine("work".into(), l(&["sync", "open outlook", "today"]))
+        );
+        assert_eq!(
+            parse("routine shop=note milk, eggs; maps"),
+            Cmd::NewRoutine("shop".into(), l(&["note milk, eggs", "maps"]))
+        );
+        assert_eq!(parse("routine del work"), Cmd::DeleteRoutine("work".into()));
+        assert_eq!(parse("routine work"), Cmd::ShowRoutine("work".into()));
+        for bad in [
+            "routine",
+            "routine = today",
+            "routine two words = today",
+            "routine work =",
+            "routine two words",
+            "routine del = today",
+        ] {
+            assert_eq!(parse(bad), Cmd::Usage(ROUTINE), "{bad}");
+        }
+    }
+
+    #[test]
+    fn shortcuts() {
+        for (s, want) in [
+            ("Alt + Ctrl+T", "ctrl+alt+t"),
+            ("f9", "f9"),
+            ("win+1", "super+1"),
+            ("ctrl+shift+up", "ctrl+shift+up"),
+        ] {
+            assert_eq!(keys(s).as_deref(), Some(want), "{s}");
+        }
+        for bad in ["t", "shift+t", "ctrl", "ctrl+t+y", "", "f25", "ctrl+é", "enter", "ctrl++"] {
+            assert_eq!(keys(bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse("shortcut Ctrl+Alt+T = timer 10"),
+            Cmd::NewShortcut("ctrl+alt+t".into(), "timer 10".into())
+        );
+        assert_eq!(parse("shortcut t = timer 10"), Cmd::Usage(SHORTCUT));
+        assert_eq!(parse("shortcut del alt+ctrl+t"), Cmd::DeleteShortcut("ctrl+alt+t".into()));
     }
 
     #[test]

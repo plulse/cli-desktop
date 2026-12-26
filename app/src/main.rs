@@ -2,13 +2,18 @@
 //! The windows, the tray icon and the way in from outside. What they show and do is in `state`.
 #[cfg(target_os = "linux")]
 mod layer;
+mod notice;
+mod open;
+mod picture;
+mod selected;
 mod settings;
 mod state;
 #[cfg(windows)]
 mod update;
 
+use notice::{Kind, Notice};
 use serde::Serialize;
-use state::{Reply, State, View};
+use state::{Act, Reply, State, View};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -19,9 +24,12 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 const QUICK_WIDTH: f64 = 680.0;
+const PANEL_WIDTH: f64 = 340.0;
 /// Only Windows lets a program take a shortcut for itself. On Linux the desktop's own settings run "cli-desktop quick".
 #[cfg(windows)]
 const SHORTCUT: &str = "ctrl+alt+space";
+#[cfg(windows)]
+const SAVE: &str = "ctrl+alt+n";
 
 /// The quick prompt holds the keyboard until it is closed, so losing it for a moment means nothing.
 static LAYERED: AtomicBool = AtomicBool::new(false);
@@ -45,45 +53,223 @@ async fn view(app: AppHandle) -> View {
 }
 
 #[tauri::command]
-async fn run(app: AppHandle, q: String) -> Reply {
+async fn run(app: AppHandle, window: tauri::WebviewWindow, q: String) -> Reply {
     #[cfg(windows)]
     if matches!(cli_core::cmd::parse(&q), cli_core::cmd::Cmd::Update) {
         return update::install(&app).await;
     }
-    let r = state(&app).run(&q);
-    tell(&app);
+    let r = execute(&app, &q);
+    // It makes way for some things, and then the answer has to come another way.
+    if window.label() == "quick" && !r.done && r.show.is_none() && !window.is_visible().unwrap_or(true) {
+        said(&app, &r.text);
+    }
+    r
+}
+
+fn said(app: &AppHandle, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let (title, body) = text.split_once('\n').unwrap_or((text, ""));
+    let n = Notice {
+        title: title.into(),
+        body: body.into(),
+        kind: Kind::Said,
+    };
+    notify(app, n);
+}
+
+/// Runs a command and whatever it asks of the windows. Choosing a file waits for the user, so never call this from
+/// the thread that draws.
+fn execute(app: &AppHandle, q: &str) -> Reply {
+    let mut r = state(app).run(q);
+    for a in std::mem::take(&mut r.acts) {
+        // It is over every window and has the keyboard, so nobody could choose a file or select text under it.
+        if let (Act::Picture(_) | Act::Export(_) | Act::Save, Some(w)) = (&a, app.get_webview_window("quick")) {
+            let _ = w.hide();
+        }
+        match act(app, a) {
+            Ok(None) => {}
+            Ok(Some(n)) => {
+                if !r.text.is_empty() {
+                    r.text.push('\n');
+                }
+                r.text.push_str(&n.text);
+                r.warn |= n.warn;
+                r.done |= n.done;
+            }
+            Err(e) => {
+                r.warn = true;
+                r.text = e;
+            }
+        }
+    }
+    tell(app);
     if r.quit {
         app.exit(0);
     }
     r
 }
 
+fn act(app: &AppHandle, a: Act) -> Result<Option<Reply>, String> {
+    let say = |text: String| Ok(Some(Reply { text, ..Default::default() }));
+    match a {
+        Act::Open(t) => open::open(&t).map_err(|e| format!("{} could not be opened: {e}", t.words())).map(|()| None),
+        Act::Calendar(s) => {
+            let p = state(app).dir().join("event.ics");
+            std::fs::write(&p, s).map_err(|e| e.to_string())?;
+            open::open(&open::Target::Path(p.clone()))
+                .map_err(|e| format!("No calendar program opened it: {e}. The event is in {}", p.display()))
+                .map(|()| None)
+        }
+        Act::Picture(kind) => {
+            let d = app
+                .dialog()
+                .file()
+                .set_title("Choose a picture")
+                .add_filter("pictures", &["jpg", "jpeg", "png", "webp", "bmp", "gif"]);
+            let Some(f) = d.blocking_pick_file() else {
+                return say("Nothing was changed.".into());
+            };
+            let dir = state(app).dir().to_path_buf();
+            f.into_path()
+                .map_err(|e| e.to_string())
+                .and_then(|f| picture::copy(&f, &dir))
+                .map_err(|e| format!("That picture could not be read: {e}"))?;
+            Ok(Some(state(app).picture(&kind)))
+        }
+        Act::Export(kind) => {
+            let (name, what) = match kind.as_str() {
+                "word" => ("docx", "Word document"),
+                "csv" => ("csv", "table"),
+                _ => ("txt", "text"),
+            };
+            let d = app.dialog().file().set_title("Export notes and tasks").add_filter(what, &[name]);
+            let Some(f) = d.set_file_name(format!("notes.{name}")).blocking_save_file() else {
+                return say("Nothing was exported.".into());
+            };
+            let mut f = f.into_path().map_err(|e| e.to_string())?;
+            if f.extension().is_none() {
+                f.set_extension(name);
+            }
+            // Its own file is not for this.
+            if state(app).sync.file() == Some(f.as_path()) {
+                return Err("That is the notes file. Pick another name.".into());
+            }
+            let b = {
+                let s = state(app);
+                match kind.as_str() {
+                    "word" => cli_core::export::word(&s.book.items),
+                    "csv" => cli_core::export::csv(&s.book.items).into_bytes(),
+                    _ => cli_core::export::text(&s.book.items).into_bytes(),
+                }
+            };
+            std::fs::write(&f, b).map_err(|e| format!("It could not be saved there: {e}"))?;
+            say(format!("exported to {}", f.display()))
+        }
+        Act::Panel => {
+            let h = app.clone();
+            app.run_on_main_thread(move || place_panel(&h)).map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+        Act::Shortcuts => {
+            #[cfg(windows)]
+            listen_for_shortcuts(app);
+            Ok(None)
+        }
+        Act::Save => {
+            let s = selected::text().map_err(|e| format!("The selected text could not be read: {e}"))?;
+            let s = s.trim();
+            if s.is_empty() {
+                return Err("Nothing is selected.".into());
+            }
+            if s.len() > 20_000 {
+                return Err("That is too long for a note.".into());
+            }
+            state(app).edit_book(|b, now| b.add(true, s, now));
+            let first: String = s.lines().next().unwrap_or("").chars().take(80).collect();
+            Ok(Some(Reply {
+                text: format!("saved: {first}"),
+                done: true,
+                ..Default::default()
+            }))
+        }
+    }
+}
+
+/// Runs a command that came from outside the windows, and answers with a notification, or in the main window
+/// if there is something to see there.
+fn from_outside(app: &AppHandle, q: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let r = execute(&app, &q);
+        if let Some(what) = r.show {
+            let what = if what == "find" { q } else { what.into() };
+            open_main(&app);
+            let _ = app.emit_to("main", "show", what);
+        } else {
+            said(&app, &r.text);
+        }
+    });
+}
+
+fn notify(app: &AppHandle, n: Notice) {
+    let (h, kind) = (app.clone(), n.kind.clone());
+    notice::show(n, move |button| match (kind, button) {
+        (_, "default") => {
+            let g = h.clone();
+            let _ = h.run_on_main_thread(move || open_main(&g));
+        }
+        (Kind::Due(id, due), b) => {
+            state(&h).pressed(&id, &due, b);
+            tell(&h);
+        }
+        _ => {}
+    });
+}
+
 #[tauri::command]
-async fn preview(q: String) -> Option<String> {
-    cli_core::cmd::preview(&q)
+async fn preview(app: AppHandle, q: String) -> Option<(String, bool)> {
+    state(&app).preview(&q)
 }
 
 /// The words to look for, or none if this is a command or a sum.
 #[tauri::command]
-async fn searched(q: String) -> Option<String> {
-    match cli_core::cmd::parse(&q) {
-        cli_core::cmd::Cmd::Find(s) if !s.is_empty() => Some(s),
-        _ => None,
-    }
+async fn searched(app: AppHandle, q: String) -> Option<String> {
+    state(&app).searched(&q)
 }
 
-/// Changes one note or task: tick, delete, edit, or clear for all that are ticked.
+/// The programs that match some words, best first.
 #[tauri::command]
-async fn change(app: AppHandle, what: String, id: String, text: String) -> bool {
-    let done = state(&app).edit_book(|b, now| match what.as_str() {
-        "tick" => b.tick(&id, now),
-        "delete" => b.delete(&id, now),
-        "edit" => b.edit(&id, &text, now),
-        "clear" => b.clear_ticked(now),
-        _ => false,
-    });
+async fn programs(app: AppHandle, q: String) -> Vec<String> {
+    let s = state(&app);
+    open::matching(&s.programs, &q).into_iter().take(3).map(|p| p.name.clone()).collect()
+}
+
+/// The background picture.
+#[tauri::command]
+async fn background(app: AppHandle) -> Option<String> {
+    let dir = state(&app).dir().to_path_buf();
+    picture::link(&dir)
+}
+
+#[tauri::command]
+async fn alerts(app: AppHandle, on: bool) {
+    state(&app).alerts(on);
+}
+
+#[derive(Serialize)]
+struct Changed {
+    done: bool,
+    text: String,
+}
+
+/// Changes one note or task: tick, delete, edit, due, pin, up, down, or clear for all that are ticked.
+#[tauri::command]
+async fn change(app: AppHandle, what: String, id: String, text: String) -> Changed {
+    let (done, text) = state(&app).change(&what, &id, &text);
     tell(&app);
-    done
+    Changed { done, text }
 }
 
 #[derive(Serialize)]
@@ -147,24 +333,62 @@ async fn hide_quick(app: AppHandle) {
     }
 }
 
-/// The quick prompt is as tall as what it shows.
+/// The quick prompt and the panel are as tall as what they show.
 #[tauri::command]
-async fn fit_quick(app: AppHandle, height: f64) {
-    let Some(w) = app.get_webview_window("quick") else { return };
-    let size = LogicalSize::new(QUICK_WIDTH, height.clamp(40.0, 700.0));
+async fn fit(app: AppHandle, window: tauri::WebviewWindow, height: f64) {
+    let (wide, most) = if window.label() == "panel" {
+        (PANEL_WIDTH, 2000.0)
+    } else {
+        (QUICK_WIDTH, 700.0)
+    };
+    let size = LogicalSize::new(wide, height.clamp(40.0, most));
     #[cfg(target_os = "linux")]
     {
-        let v = w.clone();
-        let _ = w.run_on_main_thread(move || {
+        let w = window.clone();
+        let _ = app.run_on_main_thread(move || {
             use gtk::prelude::{GtkWindowExt, WidgetExt};
-            if let Ok(g) = v.gtk_window() {
+            if let Ok(g) = w.gtk_window() {
                 g.set_size_request(size.width as i32, size.height as i32);
                 g.resize(size.width as i32, size.height as i32);
             }
         });
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = w.set_size(size);
+    {
+        let _ = window.set_size(size);
+        if window.label() == "panel" {
+            let _ = app.run_on_main_thread({
+                let h = app.clone();
+                move || place_panel(&h)
+            });
+        }
+    }
+}
+
+/// Shows or hides the panel, at its side of the screen, over or under other windows.
+fn place_panel(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("panel") else { return };
+    let p = state(app).settings.panel.clone();
+    if !p.on {
+        let _ = w.hide();
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if LAYERED.load(Relaxed) {
+        if let Ok(g) = w.gtk_window() {
+            layer::panel(&g, p.left, p.back);
+        }
+        let _ = w.show();
+        return;
+    }
+    let _ = w.set_always_on_top(!p.back);
+    let _ = w.set_always_on_bottom(p.back);
+    if let (Ok(Some(m)), Ok(size)) = (w.primary_monitor(), w.outer_size()) {
+        let (area, gap) = (m.work_area(), (12.0 * m.scale_factor()) as i32);
+        let x = if p.left { gap } else { area.size.width as i32 - size.width as i32 - gap };
+        let _ = w.set_position(tauri::PhysicalPosition::new(area.position.x + x, area.position.y + gap));
+    }
+    let _ = w.show();
 }
 
 fn open_main(app: &AppHandle) {
@@ -186,10 +410,16 @@ fn toggle_quick(app: &AppHandle) {
     }
 }
 
-/// What a second start does, since only one runs at a time: "cli-desktop quick", or just "cli-desktop".
+/// What a second start does, since only one runs at a time: "cli-desktop quick", "cli-desktop run <command>",
+/// or just "cli-desktop".
 fn asked(app: &AppHandle, args: &[String]) {
-    if args.iter().any(|a| a == "quick") {
+    let first = args.first().map(String::as_str);
+    if first == Some("quick") {
         toggle_quick(app);
+    } else if first == Some("run") && args.len() > 1 {
+        from_outside(app, args[1..].join(" "));
+    } else if first == Some("save") {
+        from_outside(app, "save".into());
     } else if !args.iter().any(|a| a == "--hidden") {
         open_main(app);
     }
@@ -200,6 +430,29 @@ fn shortcut(app: &AppHandle) -> Option<&'static str> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     app.global_shortcut().is_registered(SHORTCUT).then_some(SHORTCUT)
 }
+/// The user's own shortcuts work over any program if they hold two keys or more, such as ctrl+alt+t.
+/// Others would take keys that programs use, so they only work in this one's windows.
+#[cfg(windows)]
+fn listen_for_shortcuts(app: &AppHandle) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let g = app.global_shortcut();
+    let _ = g.unregister_all();
+    // Another program may have one of them. The options then say so.
+    let _ = g.register(SHORTCUT);
+    let _ = g.register(SAVE);
+    for k in state(app).settings.shortcuts.keys().filter(|k| k.matches('+').count() > 1) {
+        let _ = g.register(k.as_str());
+    }
+}
+
+/// The command for a shortcut that was pressed.
+#[cfg(windows)]
+fn command_for(app: &AppHandle, pressed: &tauri_plugin_global_shortcut::Shortcut) -> Option<String> {
+    let is = |k: &str| k.parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok_and(|s| s.id() == pressed.id());
+    let own = state(app).settings.shortcuts.iter().find(|(k, _)| is(k)).map(|(_, c)| c.clone());
+    own.or_else(|| is(SAVE).then(|| "save".into()))
+}
+
 #[cfg(not(windows))]
 fn shortcut(_: &AppHandle) -> Option<&'static str> {
     None
@@ -231,6 +484,24 @@ fn windows(app: &tauri::App) -> tauri::Result<()> {
     if let Ok(g) = _quick.gtk_window() {
         LAYERED.store(layer::float(&g), Relaxed);
     }
+    let _panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+        .title("CLI Desktop tasks")
+        .inner_size(PANEL_WIDTH, 80.0)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(cfg!(target_os = "linux"))
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    #[cfg(target_os = "linux")]
+    if LAYERED.load(Relaxed) {
+        if let Ok(g) = _panel.gtk_window() {
+            layer::init_panel(&g);
+        }
+    }
+    place_panel(app.handle());
     Ok(())
 }
 
@@ -283,9 +554,12 @@ fn main() {
         b = b
             .plugin(
                 Builder::new()
-                    .with_handler(|app, _, e| {
+                    .with_handler(|app, k, e| {
                         if e.state == ShortcutState::Pressed {
-                            toggle_quick(app)
+                            match command_for(app, k) {
+                                Some(q) => from_outside(app, q),
+                                None => toggle_quick(app),
+                            }
                         }
                     })
                     .build(),
@@ -293,7 +567,7 @@ fn main() {
             .plugin(tauri_plugin_updater::Builder::new().build());
     }
     b = b.invoke_handler(tauri::generate_handler![
-        view, run, preview, searched, change, info, autostart, notes_file, show_main, hide_quick, fit_quick
+        view, run, preview, searched, programs, background, change, alerts, info, autostart, notes_file, show_main, hide_quick, fit
     ]);
     let app = b
         .setup(|app| {
@@ -309,19 +583,36 @@ fn main() {
             }
             #[cfg(windows)]
             {
-                use tauri_plugin_global_shortcut::GlobalShortcutExt;
-                // Another program may have it. The options then say so.
-                let _ = app.global_shortcut().register(SHORTCUT);
+                listen_for_shortcuts(app.handle());
                 tauri::async_runtime::spawn(update::watch(app.handle().clone()));
             }
             asked(app.handle(), &std::env::args().skip(1).collect::<Vec<_>>());
             let h = app.handle().clone();
-            std::thread::spawn(move || loop {
-                let changed = state(&h).tick();
-                if changed {
-                    tell(&h);
+            std::thread::spawn(move || {
+                let mut minute = 0;
+                loop {
+                    let (changed, notices) = {
+                        let mut s = state(&h);
+                        (s.tick(), s.ring())
+                    };
+                    // What is due today is overdue tomorrow, without anything else changing.
+                    let m = state::now() / 60_000;
+                    if changed || !notices.is_empty() || m != minute {
+                        minute = m;
+                        tell(&h);
+                    }
+                    for n in notices {
+                        notify(&h, n);
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
                 }
-                std::thread::sleep(Duration::from_secs(1));
+            });
+            // Programs come and go, but not often, and looking takes a while on Windows.
+            let h = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let l = open::programs();
+                state(&h).programs = l;
+                std::thread::sleep(Duration::from_secs(600));
             });
             Ok(())
         })

@@ -3,6 +3,7 @@ const prompt = $('in')
 const columns = document.querySelectorAll('.column')
 let view
 let editing = null // the id of the note or task being changed
+let part = 'edit' // what is being changed: edit for its words, or due
 let after = null // the row to go to once the list is drawn again
 let latest = 0
 
@@ -16,12 +17,30 @@ for (const name of ['tasks', 'notes', 'clock', 'answers']) {
 }
 const time = make('div', { id: 'time' })
 const date = make('div', { className: 'dim' })
-boxes.clock.inside.append(time, date)
+const timer = make('div', { id: 'timer', hidden: true, title: 'click to turn it off', onclick: async () => { show(await call('run', { q: 'timer off' })); refresh() } })
+boxes.clock.inside.append(time, date, timer)
 
 function clock() {
   const d = new Date()
   time.textContent = d.toTimeString().slice(0, 5)
   date.textContent = d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/[.,]/g, '').toLowerCase()
+  const left = Math.ceil(((view?.settings.timer ?? 0) - Date.now()) / 1000)
+  timer.hidden = !view?.settings.timer
+  timer.className = left > 0 ? '' : 'warn'
+  timer.textContent = left > 0 ? `timer ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'timer done'
+}
+
+let shown = 0
+async function background() {
+  const { background: kind, picture } = view.settings
+  const on = kind !== 'black'
+  $('back').hidden = !on
+  $('back').className = kind
+  $('main').className = on ? 'over' : ''
+  if (on && shown !== picture) {
+    shown = picture
+    $('back').firstElementChild.src = await call('background') ?? ''
+  }
 }
 
 function row(item, kind, n) {
@@ -29,24 +48,25 @@ function row(item, kind, n) {
   r.dataset.id = item.id
   r.dataset.kind = kind
   if (editing === item.id) {
-    const lines = item.text.includes('\n')
-    const t = make('textarea', { value: item.text, rows: 1, spellcheck: false, ariaLabel: 'change it' })
+    const due = part === 'due'
+    const hint = item.repeats ? 'move just this one, or none' : 'fri 2pm, every fri, or none'
+    const t = make('textarea', { value: due ? '' : item.text, rows: 1, spellcheck: false, placeholder: due ? hint : '', ariaLabel: due ? 'when it is due' : 'change it' })
     const fit = () => { t.style.height = 0; t.style.height = t.scrollHeight + 'px' }
     t.oninput = fit
     t.onkeydown = e => {
       e.stopPropagation()
-      // Only a note that has lines already gets more of them, until the phone can show them too.
-      if (e.key === 'Enter' && !(lines && e.shiftKey)) { e.preventDefault(); finish(item.id, t.value) }
+      if (e.key === 'Enter' && (due || !e.shiftKey)) { e.preventDefault(); finish(item.id, t.value) }
       else if (e.key === 'Escape') finish(item.id, null)
     }
     // Switching to another program is not the end of it, but clicking elsewhere here is.
-    t.onblur = () => setTimeout(() => { if (editing === item.id && document.hasFocus() && document.activeElement !== t) finish(item.id, t.value) })
-    r.append(make('span', { textContent: kind === 'tasks' ? mark(item) : `${n}.` }), make('div', { className: 'text' }, t))
+    t.onblur = () => setTimeout(() => { if (editing === item.id && document.hasFocus() && document.activeElement !== t) finish(item.id, due ? null : t.value) })
+    r.append(make('span', { textContent: kind === 'tasks' ? mark(item) : `${n}.` }), make('div', { className: 'text' }, ...(due ? [make('div', { textContent: item.text })] : []), t))
     setTimeout(() => { fit(); t.focus(); t.setSelectionRange(t.value.length, t.value.length) })
     return r
   }
-  r.append(make('span', { textContent: kind === 'tasks' ? mark(item) : `${n}.` }), make('span', { className: 'text', textContent: item.text }),
-    make('button', { textContent: 'x', tabIndex: -1, ariaLabel: 'delete', onclick: e => { e.stopPropagation(); act(r, 'delete') } }))
+  r.append(make('span', { textContent: kind === 'tasks' ? mark(item) : `${n}.` }), words(item),
+    make('div', { className: 'tools' }, ...[...(kind === 'tasks' ? [['due', 'due', () => edit(item.id, 'due')]] : []), [item.pinned ? 'unpin' : 'pin', 'pin', () => act(r, 'pin')], ['x', 'delete', () => act(r, 'delete')]]
+      .map(([textContent, ariaLabel, f]) => make('button', { textContent, ariaLabel, tabIndex: -1, onclick: e => { e.stopPropagation(); f() } }))))
   r.onclick = () => (kind === 'tasks' ? act(r, 'tick') : edit(item.id))
   r.oncontextmenu = e => { e.preventDefault(); edit(item.id) }
   return r
@@ -55,6 +75,8 @@ function row(item, kind, n) {
 function draw() {
   if (!view) return
   look(view.settings)
+  background()
+  clock()
   view.settings.columns.forEach((names, i) => {
     const want = names.map(n => boxes[n].box)
     if (want.length !== columns[i].children.length || want.some((b, k) => columns[i].children[k] !== b)) columns[i].replaceChildren(...want)
@@ -63,12 +85,14 @@ function draw() {
   if (editing) return // a change from the phone must not take away what is being typed
 
   const q = searching()
+  $('tags').hidden = !view.tags.length
+  $('tags').replaceChildren(...view.tags.map(t => make('button', { textContent: t, tabIndex: -1, className: q.toLowerCase() === t ? 'on' : '', onclick: () => { prompt.value = q.toLowerCase() === t ? '' : t; prompt.focus(); prompt.oninput() } })))
   const at = document.activeElement?.closest?.('.row')
   const keep = after ?? (at && { id: at.dataset.id, kind: at.dataset.kind, n: [...at.parentElement.children].indexOf(at) })
   after = null
   for (const kind of ['tasks', 'notes']) {
     const all = view[kind]
-    const l = all.map((t, i) => [t, i + 1]).filter(([t]) => found(t.text, q))
+    const l = all.map((t, i) => [t, i + 1]).filter(([t]) => !q || found(t, q))
     const inside = boxes[kind].inside
     const top = inside.scrollTop
     inside.replaceChildren(...l.map(([t, n]) => row(t, kind, n)))
@@ -105,10 +129,12 @@ function status() {
   const at = view.saved && new Date(view.saved)
   s.textContent = (view.update ? `${view.update}   ` : '') + view.status + (at ? `, checked ${at.toLocaleDateString('en-AU', { weekday: 'short' }).toLowerCase()} ${at.toTimeString().slice(0, 5)}` : '')
   s.className = view.warn ? 'warn' : ''
-  const ticked = view.tasks.some(t => t.done)
+  const ticked = view.tasks.some(t => t.over)
+  const at_row = document.activeElement?.closest?.('.row')
   $('keys').textContent = !$('options').hidden ? 'tab: next   esc: back'
-    : editing ? 'enter: save   esc: cancel'
-    : document.activeElement?.closest?.('.row') ? 'space: tick   e: edit   del: delete' + (ticked ? '   c: clear ticked' : '') + '   ctrl+z: undo   /: prompt'
+    : editing ? (part === 'due' ? 'enter: save   esc: cancel' : 'enter: save   shift+enter: new line   esc: cancel')
+    : at_row?.dataset.kind === 'answers' ? 'enter: copy   /: prompt'
+    : at_row ? (at_row.dataset.kind === 'tasks' ? 'space: tick   d: due   ' : '') + 'e: edit   p: pin   ctrl+up: move   del: delete' + (ticked && at_row.dataset.kind === 'tasks' ? '   c: clear ticked' : '')
       : 'tab: next box   ctrl+z: undo   ctrl+,: options'
 }
 
@@ -125,15 +151,16 @@ async function refresh() {
 /** A row stays picked by its place in the list, so that several can be done one after another. */
 async function act(r, what) {
   const { id, kind } = r.dataset
-  after = { n: rows(kind).indexOf(r), kind }
+  after = { n: rows(kind).indexOf(r), kind, id: ['pin', 'up', 'down'].includes(what) ? id : undefined }
   tell('')
   const did = await call('change', { what, id, text: '' })
   await refresh()
-  if (what === 'tick' && !did) tell(REPEATS, true)
+  if (did.text) tell(did.text, !did.done)
 }
 
-function edit(id) {
+function edit(id, what = 'edit') {
   if (editing) return
+  part = what
   const r = document.querySelector(`.row[data-id="${CSS.escape(id)}"]`)
   const n = view[r.dataset.kind].findIndex(t => t.id === id)
   editing = id
@@ -141,9 +168,12 @@ function edit(id) {
 }
 
 async function finish(id, text) {
-  editing = null
   tell('')
-  if (text !== null) await call('change', { what: 'edit', id, text })
+  if (text !== null) {
+    const did = await call('change', { what: part, id, text })
+    if (!did.done && did.text) return tell(did.text, true) // still open, to put it right
+  }
+  editing = null
   const kind = view.tasks.some(t => t.id === id) ? 'tasks' : 'notes'
   after = { id, kind, n: 0 }
   await refresh()
@@ -170,12 +200,13 @@ prompt.oninput = async () => {
   const [answer, kind] = await Promise.all([call('preview', { q }), call('searched', { q })])
   if (mine !== typing) return
   query = kind ?? ''
-  tell(answer ?? '')
+  tell(answer?.[0] ?? '')
   options(false)
   draw()
 }
 
 function show(r) {
+  if (r.show === 'find') return
   tell(r.text, r.warn)
   options(r.show === 'options')
   if (r.show === 'tasks' || r.show === 'notes') go(r.show)
@@ -211,7 +242,9 @@ document.onkeydown = e => {
   const typingHere = document.activeElement === prompt
   const ctrl = e.ctrlKey && !e.altKey
   const done = () => e.preventDefault()
-  if (ctrl && e.key === 'z' && !(typingHere && prompt.value)) { done(); undo() }
+  const command = own(e)
+  if (command) { done(); call('run', { q: command }).then(async r => { await refresh(); show(r) }) }
+  else if (ctrl && e.key === 'z' && !(typingHere && prompt.value)) { done(); undo() }
   else if (ctrl && e.key === ',') { done(); options($('options').hidden) }
   else if (ctrl && (e.key === '=' || e.key === '+')) { done(); size(10) }
   else if (ctrl && e.key === '-') { done(); size(-10) }
@@ -242,12 +275,15 @@ function row_key(e, r, ctrl, done) {
   const at = l.indexOf(r)
   const to = { ArrowDown: at + 1, j: at + 1, ArrowUp: at - 1, k: at - 1, Home: 0, End: l.length - 1 }[e.key]
   const { id, kind, copy: words } = r.dataset
+  if (ctrl && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && kind !== 'answers') { done(); return act(r, e.key === 'ArrowUp' ? 'up' : 'down') }
   if (e.altKey || (ctrl && e.key !== 'c')) return
   if (to !== undefined) { done(); to < 0 ? prompt.focus() : l[Math.min(to, l.length - 1)].focus() }
   else if (e.key === '/') { done(); prompt.focus() }
-  else if (ctrl) { done(); copy(words ?? r.querySelector('.text').textContent) }
+  else if (ctrl) { done(); copy(words ?? view[kind].find(t => t.id === id).text) }
   else if (kind === 'answers') { if (e.key === 'Enter' || e.key === ' ') { done(); copy(words) } }
   else if (e.key === 'e' || (kind === 'notes' && e.key === 'Enter')) { done(); edit(id) }
+  else if (e.key === 'd' && kind === 'tasks') { done(); edit(id, 'due') }
+  else if (e.key === 'p') { done(); act(r, 'pin') }
   else if (e.key === ' ' || e.key === 'Enter') { done(); if (kind === 'tasks') act(r, 'tick') }
   else if (e.key === 'Delete') { done(); act(r, 'delete') }
   else if (e.key === 'c' && kind === 'tasks') { done(); act(r, 'clear') }
@@ -273,24 +309,34 @@ async function options(on) {
   const button = (text, f) => make('button', { className: 'button', textContent: text, onclick: async () => { await f(); options(true) } })
   const command = (text, q) => button(text, async () => { const r = await call('run', { q }); tell(r.text, r.warn) })
   const file = (text, what) => button(text, async () => { const r = await call('notes_file', { what }); if (r) tell(r.text, r.warn) })
-  const part = (title, ...inside) => make('section', {}, make('h2', { textContent: title }), ...inside)
+  const section = (title, ...inside) => make('section', {}, make('h2', { textContent: title }), ...inside)
   const line = (...b) => make('div', { className: 'buttons' }, ...b)
   const say = (textContent, className = '') => make('p', { textContent, className })
   const s = view.settings
+  const windows = navigator.userAgent.includes('Windows')
+  const list = (all, del) => Object.entries(all).map(([k, v]) => line(command('delete', `${del} ${k}`), make('span', { className: 'grow', textContent: `${k}: ${[v].flat().join(', ')}` })))
   o.replaceChildren(
-    part('notes file', say(view.file ?? 'none: notes are kept on this computer only'),
+    section('notes file', say(view.file ?? 'none: notes are kept on this computer only'),
       line(file('use a file', 'open'), file('make a new one', 'new'), ...(view.file ? [command('check now', 'sync'), file('stop using it', 'forget')] : []))),
-    part('quick prompt', ...(i.shortcut ? [say(`${i.shortcut} opens it over any program`)]
+    section('quick prompt', ...(i.shortcut ? [say(`${i.shortcut} opens it over any program`)]
       : navigator.userAgent.includes('Windows') ? [say('Another program has taken ctrl+alt+space.', 'warn')]
         : [say('To open it over any program, add this command in your desktop\'s shortcut settings:'), say('cli-desktop quick')])),
-    part('start with the computer', line(button(i.autostart ? 'on: turn off' : 'off: turn on', async () => {
+    section('start with the computer', line(button(i.autostart ? 'on: turn off' : 'off: turn on', async () => {
       try { await call('autostart', { on: !i.autostart }) } catch (e) { tell(`That did not work: ${e}`, true) }
     }))),
-    part(`text size: ${s.size}%`, line(command('smaller', `size ${Math.max(70, s.size - 10)}`), command('larger', `size ${Math.min(200, s.size + 10)}`))),
-    part(`transparency: ${s.transparency}%`, line(command('less', `transparency ${Math.max(0, s.transparency - 10)}`), command('more', `transparency ${Math.min(100, s.transparency + 10)}`))),
-    part(`version ${view.version}`, ...(navigator.userAgent.includes('Windows') ? [...(view.update ? [say(view.update)] : []), line(command('update', 'update'))]
+    section(`text size: ${s.size}%`, line(command('smaller', `size ${Math.max(70, s.size - 10)}`), command('larger', `size ${Math.min(200, s.size + 10)}`))),
+    section(`transparency: ${s.transparency}%`, line(command('less', `transparency ${Math.max(0, s.transparency - 10)}`), command('more', `transparency ${Math.min(100, s.transparency + 10)}`))),
+    section(`background: ${s.background}`, line(...['black', 'green', 'colour'].filter(b => b !== s.background).map(b => command(b, `background ${b}`)), command(s.picture ? 'another picture' : 'choose a picture', 'background image'))),
+    section(`panel: ${s.panel.on ? 'on' : 'off'}`, say('Your tasks at the edge of the screen.'), line(command(s.panel.on ? 'turn off' : 'turn on', 'panel'),
+      ...(s.panel.on ? [command(s.panel.left ? 'right side' : 'left side', `panel ${s.panel.left ? 'right' : 'left'}`), command(s.panel.back ? 'over other windows' : 'under other windows', `panel ${s.panel.back ? 'front' : 'back'}`)] : []))),
+    section(`say when a task is due: ${s.due_alerts ? 'on' : 'off'}`, say('For tasks with a time. Your phone has its own setting.'), line(button(s.due_alerts ? 'turn off' : 'turn on', () => call('alerts', { on: !s.due_alerts })))),
+    section('save selected text as a note', say(windows ? 'ctrl+alt+n, in any program' : 'Add this command in your desktop\'s shortcut settings: cli-desktop save')),
+    section('shortcuts', say('shortcut ctrl+alt+t = <command>'), say(windows ? 'With two or more of ctrl, alt, shift and super they work over any program. Others work here.' : 'They work in this program. For any program, add cli-desktop run <command> in your desktop\'s shortcut settings.', 'dim'), ...list(s.shortcuts, 'shortcut del')),
+    section('routines', say('routine <word> = <command>, <command>'), ...list(s.routines, 'routine del')),
+    section('names for programs', say('alias <word> = <program, folder or site>'), ...list(s.aliases, 'unalias')),
+    section(`version ${view.version}`, ...(navigator.userAgent.includes('Windows') ? [...(view.update ? [say(view.update)] : []), line(command('update', 'update'))]
       : [say('Updates come with the rest of the computer\'s: sudo pacman -Syu')])),
-    part('boxes', ...Object.keys(boxes).map(b => {
+    section('boxes', ...Object.keys(boxes).map(b => {
       const on = s.columns.flat().includes(b)
       return line(make('span', { className: 'name', textContent: b }), ...(on ? ['off', 'left', 'right', 'up', 'down'] : ['on']).map(w => command(w, `box ${b} ${w}`)))
     })))

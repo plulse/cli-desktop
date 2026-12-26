@@ -28,15 +28,16 @@ fn time(h: &str, m: &str, half: &str) -> Option<NaiveTime> {
 /// Reads "3pm", "6:30", "tomorrow 9am" and "20m" (from now), and gives back whatever follows it.
 /// A bare "6" could mean morning or evening, so it is not a time.
 pub fn read_time(q: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, String)> {
-    static SPAN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new("^(?:in )?([0-9]{1,4}) ?(minutes|mins|min|m|hours|hour|hrs|hr|h)(?: (.*))?$").unwrap()
-    });
-    static CLOCK: LazyLock<Regex> =
-        LazyLock::new(|| whole("(?:at )?([0-9]{1,2})(?:[:.]([0-9]{2}))? ?(am|pm)?(?: (.*))?"));
+    static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(?:in )?([0-9]{1,4}) ?(minutes|mins|min|m|hours|hour|hrs|hr|h)(?: (.*))?$").unwrap());
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| whole("(?:at )?([0-9]{1,2})(?:[:.]([0-9]{2}))? ?(am|pm)?(?: (.*))?"));
     let s = one_space(q);
     if let Some(m) = SPAN.captures(&s) {
         let n: i64 = part(&m, 1).parse().ok().filter(|n| *n > 0)?;
-        let d = if part(&m, 2).starts_with('h') { TimeDelta::hours(n) } else { TimeDelta::minutes(n) };
+        let d = if part(&m, 2).starts_with('h') {
+            TimeDelta::hours(n)
+        } else {
+            TimeDelta::minutes(n)
+        };
         return Some((now + d, part(&m, 3).into()));
     }
     let after = s.get(..9).filter(|w| w.eq_ignore_ascii_case("tomorrow ")).map(|_| &s[9..]);
@@ -62,23 +63,20 @@ const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /// None if the day or time can't be read for certain, or nothing says what it is.
 pub fn read(q: &str, now: NaiveDateTime) -> Option<Slot> {
-    const MONTH: &str = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+    const MONTH: &str =
+        "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
     const YEAR: &str = "(?: (20[0-9]{2}))?";
     const CLOCK: &str = "([0-9]{1,2})(?:[:.]([0-9]{2}))? ?(am|pm)?";
     fn head(s: &str) -> Regex {
         whole(&format!("(?:on )?{s}(?: (.*))?"))
     }
     static WORD: LazyLock<Regex> = LazyLock::new(|| head("(today|tomorrow)"));
-    static WEEK: LazyLock<Regex> = LazyLock::new(|| {
-        head("(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)")
-    });
-    static DAY_MONTH: LazyLock<Regex> =
-        LazyLock::new(|| head(&format!("([0-9]{{1,2}})(?:st|nd|rd|th)? {MONTH}{YEAR}")));
-    static MONTH_DAY: LazyLock<Regex> =
-        LazyLock::new(|| head(&format!("{MONTH} ([0-9]{{1,2}})(?:st|nd|rd|th)?{YEAR}")));
+    static WEEK: LazyLock<Regex> =
+        LazyLock::new(|| head("(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)"));
+    static DAY_MONTH: LazyLock<Regex> = LazyLock::new(|| head(&format!("([0-9]{{1,2}})(?:st|nd|rd|th)? {MONTH}{YEAR}")));
+    static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| head(&format!("{MONTH} ([0-9]{{1,2}})(?:st|nd|rd|th)?{YEAR}")));
     static SLASHES: LazyLock<Regex> = LazyLock::new(|| head("([0-9]{1,2})/([0-9]{1,2})(?:/([0-9]{4}|[0-9]{2}))?"));
-    static TIMES: LazyLock<Regex> =
-        LazyLock::new(|| whole(&format!("(?:at )?{CLOCK}(?: ?(?:-|to|until) ?{CLOCK})?(?: (.*))?")));
+    static TIMES: LazyLock<Regex> = LazyLock::new(|| whole(&format!("(?:at )?{CLOCK}(?: ?(?:-|to|until) ?{CLOCK})?(?: (.*))?")));
     static LIKE_TIME: LazyLock<Regex> = LazyLock::new(|| whole("[0-9]{1,2}[:.][0-9]{2}.*"));
 
     let s = one_space(q);
@@ -95,7 +93,11 @@ pub fn read(q: &str, now: NaiveDateTime) -> Option<Slot> {
 
     let (mut day, mut rest, mut weekday) = (None, s.as_str(), false);
     if let Some(m) = WORD.captures(&s) {
-        day = Some(if part(&m, 1).eq_ignore_ascii_case("today") { today } else { today + Days::new(1) });
+        day = Some(if part(&m, 1).eq_ignore_ascii_case("today") {
+            today
+        } else {
+            today + Days::new(1)
+        });
         rest = part(&m, 2);
     } else if let Some(m) = WEEK.captures(&s) {
         let d = DAYS.iter().position(|d| part(&m, 1)[..3].eq_ignore_ascii_case(d))? as u64;
@@ -130,7 +132,11 @@ pub fn read(q: &str, now: NaiveDateTime) -> Option<Slot> {
     if what.trim().is_empty() {
         return None;
     }
-    let b = if part(&m, 4).is_empty() { None } else { Some(time(part(&m, 4), part(&m, 5), part(&m, 6))?) };
+    let b = if part(&m, 4).is_empty() {
+        None
+    } else {
+        Some(time(part(&m, 4), part(&m, 5), part(&m, 6))?)
+    };
     // In "2-4pm" the start takes the pm from the end, unless that would put it after, as in "11-1pm".
     let a = if part(&m, 3).is_empty() && !part(&m, 6).is_empty() {
         time(part(&m, 1), part(&m, 2), part(&m, 6))
@@ -218,7 +224,18 @@ mod tests {
         ] {
             assert_eq!(show(q), want, "{q}");
         }
-        for bad in ["site meeting", "fri", "fri 2pm", "31 feb 2pm x", "13/13 x", "fri 25:00 x", "fri 13pm x", "", "é", "tomorrow"] {
+        for bad in [
+            "site meeting",
+            "fri",
+            "fri 2pm",
+            "31 feb 2pm x",
+            "13/13 x",
+            "fri 25:00 x",
+            "fri 13pm x",
+            "",
+            "é",
+            "tomorrow",
+        ] {
             assert_eq!(show(bad), "none", "{bad}");
         }
     }

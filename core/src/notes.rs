@@ -63,9 +63,7 @@ impl Item {
     }
     /// A repeating one that was ticked today stays ticked until tomorrow, unless it has caught up only as far as today.
     pub fn resting(&self, today: NaiveDate) -> bool {
-        self.repeat().is_some()
-            && self.last().is_some_and(|l| l.0 == today)
-            && self.due().is_some_and(|d| d.at.date() > today)
+        self.repeat().is_some() && self.last().is_some_and(|l| l.0 == today) && self.due().is_some_and(|d| d.at.date() > today)
     }
     pub fn ticked(&self, today: NaiveDate) -> bool {
         self.done || self.resting(today)

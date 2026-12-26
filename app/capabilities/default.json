@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "The pages may listen for changes. Everything else goes through this app's own commands.",
-  "windows": ["main", "quick"],
+  "windows": ["main", "quick", "panel"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

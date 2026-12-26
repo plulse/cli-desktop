@@ -11,7 +11,7 @@ $env:CLI_DESKTOP_DIR = $dir
 
 $exe = if ($env:APP) { $env:APP } else { 'target/debug/cli-desktop.exe' }
 
-function Shot($name) {
+function global:Shot($name) {
     $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
     [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [System.Drawing.Point]::Empty, $s.Size)
@@ -27,9 +27,11 @@ function Texts { ((Get-Content -Raw $file | ConvertFrom-Json).items | Where-Obje
 function Must($ok, $what) { if ($ok) { "ok: $what" } else { Shot 'failed'; throw "failed: $what. In the file: $(Texts)" } }
 
 # The first start can take much longer on a busy computer, and whatever is typed before then goes to another program.
+# By its exact name, since the panel is a window of the same program.
+Add-Type -Namespace U -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(IntPtr c, string name); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);'
 function global:Opened { # install.ps1 uses it too
-    for ($i = 0; $i -lt 90 -and -not (Get-Process cli-desktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'CLI Desktop'); $i++) { Start-Sleep 1 }
-    if ($i -ge 90) { throw 'failed: the window did not open' }
+    for ($i = 0; $i -lt 90 -and -not [U.W]::IsWindowVisible([U.W]::FindWindow([IntPtr]::Zero, 'CLI Desktop')); $i++) { Start-Sleep 1 }
+    if ($i -ge 90) { Shot 'closed'; throw 'failed: the window did not open' }
     "the window opened after $i s"
     Start-Sleep 5
 }

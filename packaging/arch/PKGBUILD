@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc='Notes and tasks in a terminal style, shared with CLI Launcher on Android'
 arch=(x86_64)
 url='https://github.com/plulse/cli-desktop'
-license=(LicenseRef-custom)
+license=('MIT AND Bitstream-Vera')
 depends=(webkit2gtk-4.1 gtk3 gtk-layer-shell hicolor-icon-theme)
 makedepends=(cargo)
 options=(!debug !lto)
@@ -25,5 +25,6 @@ package() {
     install -Dm644 packaging/cli-desktop.desktop "$pkgdir/usr/share/applications/cli-desktop.desktop"
     install -Dm644 app/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/cli-desktop.png"
     install -Dm644 app/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/cli-desktop.png"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 licences/Hack.md "$pkgdir/usr/share/licenses/$pkgname/Hack.md"
 }

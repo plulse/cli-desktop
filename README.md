@@ -43,3 +43,7 @@ Tests: `cargo test`, and `app/tests/windows.ps1` uses the real program on Window
 On Linux it needs `webkit2gtk-4.1` and `gtk-layer-shell` to build and run. Run `cli-desktop quick` for the quick prompt.
 
 To publish: set the version in `app/Cargo.toml`, add it to the top of `CHANGELOG.md`, push `main`, then in GitHub open Actions > Release > Run workflow. It needs the `SIGNING_KEY` secret, which is `tar cz updater.key pacman.key | base64 -w0`. Keep a copy of it safe: installed copies refuse updates signed with another key.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). Other people's parts keep their own: the Hack font (`licences/Hack.md`) and the Rust libraries that `Cargo.lock` names.

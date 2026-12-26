@@ -4,3 +4,5 @@ node_modules
 /app/gen
 /packaging/arch/*
 !/packaging/arch/PKGBUILD
+updater.key
+pacman.key

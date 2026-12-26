@@ -37,9 +37,10 @@ prompt.oninput = look_up
 async function pick() {
   const h = hits[picked]
   if (h.kind === 'notes') { call('show_main', { show: '' }); return close() }
-  await call('change', { what: 'tick', id: h.id, text: '' })
+  const did = await call('change', { what: 'tick', id: h.id, text: '' })
   view = await call('view')
   await look_up()
+  if (!did) { said = { text: REPEATS, warn: true }; draw() }
 }
 
 async function enter() {

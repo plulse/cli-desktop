@@ -95,3 +95,26 @@ fn files_that_are_not_ours() {
         assert_eq!(parse(broken).unwrap(), Read::Broken, "{broken}");
     }
 }
+
+#[test]
+fn a_repeating_task_is_not_ticked_as_done() {
+    let file = |done| {
+        format!(
+            r#"{{"app":"cli-notes","version":1,"items":[{{"id":"a","kind":"task","text":"bins","done":{done},"made":1,"changed":1,"deleted":false,"due":"2027-01-05","repeat":"1 week","slot":"2027-01-04"}}]}}"#
+        )
+    };
+    let read = |s: String| match parse(&s).unwrap() {
+        Read::Items(i) => Book::new(i),
+        r => panic!("{r:?}"),
+    };
+    let mut b = read(file(false));
+    let before = write(&b.items);
+    assert!(!b.tick("a", 5));
+    assert_eq!(write(&b.items), before);
+    assert!(b.edit("a", "bins out", 6));
+    let after = write(&b.items);
+    assert!(after.contains(r#""repeat":"1 week""#) && after.contains(r#""slot":"2027-01-04""#), "{after}");
+    // One that an older program ticked can be put right.
+    let mut b = read(file(true));
+    assert!(b.tick("a", 5) && !b.items[0].done);
+}

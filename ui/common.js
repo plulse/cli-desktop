@@ -24,3 +24,5 @@ function look(settings) {
 
 /** What was typed before, with the up and down keys. */
 const past = { list: [], at: 0, add(q) { if (q && this.list.at(-1) !== q) this.list.push(q); this.at = this.list.length } }
+
+const REPEATS = 'That task repeats, and only the phone can tick it for now.'

@@ -35,6 +35,10 @@ impl Item {
         self.detail("place").and_then(Value::as_i64).unwrap_or(self.made)
     }
     /// The other details as the launcher writes them, which decides a tie.
+    pub fn repeats(&self) -> bool {
+        !self.note && self.detail("repeat").is_some()
+    }
+
     fn extra_text(&self) -> String {
         if self.extra.is_empty() {
             return String::new();
@@ -278,10 +282,15 @@ impl Book {
         self.change(what, &[id], now, |i| i.text = text.clone())
     }
 
+    /// Ticking a repeating task has to move it to its next time. Marking it as done would stop it repeating,
+    /// so it is left alone until this program can work out the next time.
     pub fn tick(&mut self, id: &str, now: i64) -> bool {
         let Some(i) = self.get(id).filter(|i| !i.note) else {
             return false;
         };
+        if !i.done && i.repeats() {
+            return false;
+        }
         let what = if i.done { "unticked task" } else { "ticked task" };
         self.change(what, &[id], now, |i| i.done = !i.done)
     }

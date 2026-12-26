@@ -127,8 +127,9 @@ async function act(r, what) {
   const { id, kind } = r.dataset
   after = { n: rows(kind).indexOf(r), kind }
   tell('')
-  await call('change', { what, id, text: '' })
+  const did = await call('change', { what, id, text: '' })
   await refresh()
+  if (what === 'tick' && !did) tell(REPEATS, true)
 }
 
 function edit(id) {

@@ -7,8 +7,19 @@ permissions:
 concurrency: release
 
 jobs:
-  test:
+  # First, since the rest takes a while. GitHub reads the secret when the run is started, so add it before that.
+  key:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY. Add it in Settings > Secrets and variables > Actions, under Repository secrets, then run this again."; exit 1; }
+          [ "$(printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d 2>/dev/null | tar tz 2>/dev/null | sort | xargs)" = "pacman.key updater.key" ] || { echo "::error::SIGNING_KEY is not complete, or belongs to something else. Copy the whole text again."; exit 1; }
+
+  test:
+    needs: key
     uses: ./.github/workflows/test.yml
 
   windows:
@@ -25,7 +36,6 @@ jobs:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
           set -euo pipefail
-          [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY. Add it in Settings > Secrets and variables > Actions, under Repository secrets."; exit 1; }
           export TAURI_SIGNING_PRIVATE_KEY=$(printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d | tar xzO updater.key)
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
           unset SIGNING_KEY
@@ -57,7 +67,6 @@ jobs:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
           set -euo pipefail
-          [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY."; exit 1; }
           useradd -m builder && chown -R builder .
           printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d | tar xzO pacman.key | su builder -c 'gpg --batch --import'
           unset SIGNING_KEY

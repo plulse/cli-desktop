@@ -4,6 +4,8 @@
 mod layer;
 mod settings;
 mod state;
+#[cfg(windows)]
+mod update;
 
 use serde::Serialize;
 use state::{Reply, State, View};
@@ -44,6 +46,10 @@ async fn view(app: AppHandle) -> View {
 
 #[tauri::command]
 async fn run(app: AppHandle, q: String) -> Reply {
+    #[cfg(windows)]
+    if matches!(cli_core::cmd::parse(&q), cli_core::cmd::Cmd::Update) {
+        return update::install(&app).await;
+    }
     let r = state(&app).run(&q);
     tell(&app);
     if r.quit {
@@ -271,15 +277,17 @@ fn main() {
     #[cfg(windows)]
     {
         use tauri_plugin_global_shortcut::{Builder, ShortcutState};
-        b = b.plugin(
-            Builder::new()
-                .with_handler(|app, _, e| {
-                    if e.state == ShortcutState::Pressed {
-                        toggle_quick(app)
-                    }
-                })
-                .build(),
-        );
+        b = b
+            .plugin(
+                Builder::new()
+                    .with_handler(|app, _, e| {
+                        if e.state == ShortcutState::Pressed {
+                            toggle_quick(app)
+                        }
+                    })
+                    .build(),
+            )
+            .plugin(tauri_plugin_updater::Builder::new().build());
     }
     b = b.invoke_handler(tauri::generate_handler![
         view, run, preview, searched, change, info, autostart, notes_file, show_main, hide_quick, fit_quick
@@ -301,6 +309,7 @@ fn main() {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
                 // Another program may have it. The options then say so.
                 let _ = app.global_shortcut().register(SHORTCUT);
+                tauri::async_runtime::spawn(update::watch(app.handle().clone()));
             }
             asked(app.handle(), &std::env::args().skip(1).collect::<Vec<_>>());
             let h = app.handle().clone();

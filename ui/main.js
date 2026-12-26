@@ -103,7 +103,7 @@ function pick() {
 function status() {
   const s = $('status')
   const at = view.saved && new Date(view.saved)
-  s.textContent = view.status + (at ? `, checked ${at.toLocaleDateString('en-AU', { weekday: 'short' }).toLowerCase()} ${at.toTimeString().slice(0, 5)}` : '')
+  s.textContent = (view.update ? `${view.update}   ` : '') + view.status + (at ? `, checked ${at.toLocaleDateString('en-AU', { weekday: 'short' }).toLowerCase()} ${at.toTimeString().slice(0, 5)}` : '')
   s.className = view.warn ? 'warn' : ''
   const ticked = view.tasks.some(t => t.done)
   $('keys').textContent = !$('options').hidden ? 'tab: next   esc: back'
@@ -287,6 +287,7 @@ async function options(on) {
     }))),
     part(`text size: ${s.size}%`, line(command('smaller', `size ${Math.max(70, s.size - 10)}`), command('larger', `size ${Math.min(200, s.size + 10)}`))),
     part(`transparency: ${s.transparency}%`, line(command('less', `transparency ${Math.max(0, s.transparency - 10)}`), command('more', `transparency ${Math.min(100, s.transparency + 10)}`))),
+    part(`version ${view.version}`, say(view.update ?? 'type update to get the newest one'), line(command('update', 'update'))),
     part('boxes', ...Object.keys(boxes).map(b => {
       const on = s.columns.flat().includes(b)
       return line(make('span', { className: 'name', textContent: b }), ...(on ? ['off', 'left', 'right', 'up', 'down'] : ['on']).map(w => command(w, `box ${b} ${w}`)))

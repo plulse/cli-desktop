@@ -1,0 +1,101 @@
+# Builds, signs and publishes the version named in app/Cargo.toml. It only runs when started by hand:
+# Actions tab > Release > Run workflow. If that version is already published, it only tests the build.
+name: Release
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: release
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+
+  windows:
+    needs: test
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and sign
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY. Add it in Settings > Secrets and variables > Actions, under Repository secrets."; exit 1; }
+          export TAURI_SIGNING_PRIVATE_KEY=$(printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d | tar xzO updater.key)
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+          unset SIGNING_KEY
+          (cd app && npx -y @tauri-apps/cli@2.13.1 build --ci --config '{"bundle":{"createUpdaterArtifacts":true}}')
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
+          F="cli-desktop-$V-setup.exe"
+          mkdir -p dist
+          cp "target/release/bundle/nsis/CLI Desktop_${V}_x64-setup.exe" "dist/$F"
+          jq -n --arg v "$V" --rawfile s "target/release/bundle/nsis/CLI Desktop_${V}_x64-setup.exe.sig" \
+            --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/$F" \
+            '{version: $v, platforms: {"windows-x86_64": {signature: $s, url: $u}}}' > dist/latest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist
+
+  arch:
+    needs: test
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 40
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk-layer-shell
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY."; exit 1; }
+          useradd -m builder && chown -R builder .
+          printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d | tar xzO pacman.key | su builder -c 'gpg --batch --import'
+          unset SIGNING_KEY
+          su builder -c packaging/arch-source.sh
+          # Installs it with the public key that users are given, so a wrong key stops here.
+          packaging/arch-check.sh packaging/cli-desktop.asc
+          cp packaging/cli-desktop.asc dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-arch
+          path: dist
+
+  publish:
+    needs: [windows, arch]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
+          grep -q "^## $V" CHANGELOG.md || { echo "::error::CHANGELOG.md says nothing about $V."; exit 1; }
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "::notice::v$V is already published, so nothing was released. The build and signing keys work."
+            exit 0
+          fi
+          awk '/^## /{n++} n==1 && !/^## /' CHANGELOG.md > notes.txt
+          # A draft first, so that nobody is offered a version with files missing.
+          gh release create "v$V" --draft --target "$GITHUB_SHA" --title "CLI Desktop $V" --notes-file notes.txt dist/*
+          gh release edit "v$V" --draft=false --latest

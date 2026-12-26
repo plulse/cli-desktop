@@ -19,6 +19,7 @@ box clock off        on, off, left, right, up, down
 size 120             text size
 transparency 20      see the desktop behind
 sync                 check the notes file now
+update               get the newest version
 options, version, quit";
 
 pub fn now() -> i64 {
@@ -36,6 +37,8 @@ pub struct State {
     /// The file as it was when last looked at, to notice when a sync app changes it.
     seen: Option<(SystemTime, u64)>,
     looked: i64,
+    /// What to say about a newer version, if there is one.
+    pub update: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -57,6 +60,8 @@ pub struct View {
     warn: bool,
     settings: Settings,
     file: Option<String>,
+    update: Option<String>,
+    version: &'static str,
 }
 
 #[derive(Serialize, Default, Debug, PartialEq)]
@@ -105,6 +110,7 @@ impl State {
             problem: None,
             seen: None,
             looked: 0,
+            update: None,
         })
     }
 
@@ -135,6 +141,8 @@ impl State {
             warn: self.problem.is_some() || matches!(state, Saved::Failed(..)),
             settings: self.settings.clone(),
             file: self.settings.file.as_ref().map(|p| p.display().to_string()),
+            update: self.update.clone(),
+            version: env!("CARGO_PKG_VERSION"),
         }
     }
 
@@ -165,6 +173,8 @@ impl State {
                 self.check();
                 say(self.sync.words())
             }
+            // Windows never gets here: see `update` in main.
+            Cmd::Update => say("Updates come with the rest of the computer's: sudo pacman -Syu"),
             Cmd::Quit => Reply {
                 quit: true,
                 ..Default::default()

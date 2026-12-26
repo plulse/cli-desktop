@@ -287,7 +287,8 @@ async function options(on) {
     }))),
     part(`text size: ${s.size}%`, line(command('smaller', `size ${Math.max(70, s.size - 10)}`), command('larger', `size ${Math.min(200, s.size + 10)}`))),
     part(`transparency: ${s.transparency}%`, line(command('less', `transparency ${Math.max(0, s.transparency - 10)}`), command('more', `transparency ${Math.min(100, s.transparency + 10)}`))),
-    part(`version ${view.version}`, say(view.update ?? 'type update to get the newest one'), line(command('update', 'update'))),
+    part(`version ${view.version}`, ...(navigator.userAgent.includes('Windows') ? [...(view.update ? [say(view.update)] : []), line(command('update', 'update'))]
+      : [say('Updates come with the rest of the computer\'s: sudo pacman -Syu')])),
     part('boxes', ...Object.keys(boxes).map(b => {
       const on = s.columns.flat().includes(b)
       return line(make('span', { className: 'name', textContent: b }), ...(on ? ['off', 'left', 'right', 'up', 'down'] : ['on']).map(w => command(w, `box ${b} ${w}`)))

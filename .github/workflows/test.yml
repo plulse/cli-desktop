@@ -25,6 +25,8 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+          # Cargo.lock has our own version in it. After a new one, the last build is still mostly right.
+          restore-keys: ${{ matrix.os }}-
       - if: runner.os == 'Linux'
         # Only the downloads are cut short and tried again, so that a slow server can't hold everything up.
         run: |

@@ -30,5 +30,7 @@ jobs:
             ~/.cargo/registry
             target
           key: windows-installer-${{ hashFiles('Cargo.lock') }}
+          # Cargo.lock has our own version in it. After a new one, the last build is still mostly right.
+          restore-keys: windows-installer-
       - run: ./app/tests/install.ps1
         shell: pwsh

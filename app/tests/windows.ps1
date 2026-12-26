@@ -69,9 +69,16 @@ Press 'shortcut ctrl{+}alt{+}t = task from a shortcut{ENTER}'
 Start-Sleep 2
 Must ((Get-Content -Raw $file) -match '"due":"\d{4}-\d\d-\d\dT14:00"') 'a task can be due at a time'
 Shot '7-panel'
+Add-Type -Namespace U -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, int e);'
+[U.M]::SetCursorPos(789, 56) | Out-Null
+[U.M]::mouse_event(2, 0, 0, 0, 0); [U.M]::mouse_event(4, 0, 0, 0, 0)
+Start-Sleep 3
+Must ((Get-Content -Raw $file | ConvertFrom-Json).items.Where({ $_.id -eq 'a' }).done) 'a click on the panel ticks a task'
 Press '^%t'
 Start-Sleep 4
 Must ((Texts) -contains 'from a shortcut') 'a shortcut of the user runs a command'
+Start-Process $exe
+Start-Sleep 2
 Press 'alias pad = notepad{ENTER}'
 $before = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
 Press 'pad{ENTER}'

@@ -36,3 +36,15 @@ function own(e) {
   const key = /^([a-z0-9]|f\d+|up|down|left|right|space|enter|home|end|insert|pageup|pagedown)$/.test(name) ? name : e.code.replace(/^(Key|Digit)/, '').toLowerCase()
   return view?.settings.shortcuts[[e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'super', key].filter(Boolean).join('+')]
 }
+
+/** Makes the window as tall as what is in it. One size at a time, since they could arrive in another order. */
+let tall
+let last
+let sending = false
+async function fit() {
+  tall = Math.ceil(document.body.firstElementChild.getBoundingClientRect().height)
+  if (sending) return
+  sending = true
+  while (last !== tall) await call('fit', { height: (last = tall) })
+  sending = false
+}

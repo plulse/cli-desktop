@@ -25,7 +25,7 @@ pub fn text() -> Result<String, String> {
     use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
     let wait = || std::thread::sleep(Duration::from_millis(20));
-    // Safe: none of these take pointers, but for SendInput, which reads a live list of the length given.
+    // Safe: none of these take pointers, but for SendInput, which reads one live INPUT.
     let held = || {
         [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
             .iter()
@@ -44,33 +44,42 @@ pub fn text() -> Result<String, String> {
     let mut c = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let before = c.get_text().ok();
     let count = unsafe { GetClipboardSequenceNumber() };
-    let key = |k: VIRTUAL_KEY, flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: k,
-                wScan: 0,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
+    let send = |k: VIRTUAL_KEY, flags| {
+        let i = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: k,
+                    // Some programs go by where the key is.
+                    wScan: unsafe { MapVirtualKeyW(k.into(), MAPVK_VK_TO_VSC) } as u16,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
             },
-        },
-    };
-    let up = KEYEVENTF_KEYUP;
-    let far = KEYEVENTF_EXTENDEDKEY;
-    let l = [key(VK_CONTROL, 0), key(VK_INSERT, far), key(VK_INSERT, far | up), key(VK_CONTROL, up)];
-    unsafe { SendInput(l.len() as u32, l.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
-    for _ in 0..40 {
+        };
+        unsafe { SendInput(1, &i, std::mem::size_of::<INPUT>() as i32) };
         wait();
-        if unsafe { GetClipboardSequenceNumber() } != count {
-            // Whoever is copying may not have finished.
+    };
+    // Letting go of alt can put a program in its menu, which takes the first keys that follow.
+    for _ in 0..3 {
+        wait();
+        send(VK_CONTROL, 0);
+        send(VK_INSERT, KEYEVENTF_EXTENDEDKEY);
+        send(VK_INSERT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+        send(VK_CONTROL, KEYEVENTF_KEYUP);
+        for _ in 0..20 {
             wait();
-            wait();
-            let s = c.get_text().unwrap_or_default();
-            if let Some(b) = before {
-                let _ = c.set_text(b);
+            if unsafe { GetClipboardSequenceNumber() } != count {
+                // Whoever is copying may not have finished.
+                wait();
+                wait();
+                let s = c.get_text().unwrap_or_default();
+                if let Some(b) = before {
+                    let _ = c.set_text(b);
+                }
+                return Ok(s);
             }
-            return Ok(s);
         }
     }
     Ok(String::new())

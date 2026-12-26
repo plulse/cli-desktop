@@ -25,6 +25,8 @@ use tauri_plugin_dialog::DialogExt;
 
 const QUICK_WIDTH: f64 = 680.0;
 const PANEL_WIDTH: f64 = 340.0;
+#[cfg(not(target_os = "linux"))]
+static PANEL_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(80);
 /// Only Windows lets a program take a shortcut for itself. On Linux the desktop's own settings run "cli-desktop quick".
 #[cfg(windows)]
 const SHORTCUT: &str = "ctrl+alt+space";
@@ -354,14 +356,12 @@ async fn fit(app: AppHandle, window: tauri::WebviewWindow, height: f64) {
         });
     }
     #[cfg(not(target_os = "linux"))]
-    {
+    if window.label() == "panel" {
+        PANEL_HEIGHT.store(size.height as u32, Relaxed);
+        let h = app.clone();
+        let _ = app.run_on_main_thread(move || place_panel(&h));
+    } else {
         let _ = window.set_size(size);
-        if window.label() == "panel" {
-            let _ = app.run_on_main_thread({
-                let h = app.clone();
-                move || place_panel(&h)
-            });
-        }
     }
 }
 
@@ -369,26 +369,42 @@ async fn fit(app: AppHandle, window: tauri::WebviewWindow, height: f64) {
 fn place_panel(app: &AppHandle) {
     let Some(w) = app.get_webview_window("panel") else { return };
     let p = state(app).settings.panel.clone();
-    if !p.on {
-        let _ = w.hide();
-        return;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let (Ok(h), Ok(Some(m))) = (w.hwnd(), w.primary_monitor()) else { return };
+        let (area, scale) = (m.work_area(), m.scale_factor());
+        let px = |n: f64| (n * scale).round() as i32;
+        let (wide, high) = (px(PANEL_WIDTH), px(PANEL_HEIGHT.load(Relaxed).into()));
+        let x = if p.left { px(12.0) } else { area.size.width as i32 - wide - px(12.0) };
+        let (x, y) = (area.position.x + x, area.position.y + px(12.0));
+        let level = if p.back { HWND_BOTTOM } else { HWND_TOPMOST };
+        // Tauri's own way of showing a window also gives it the keyboard, which belongs to whatever is being used.
+        // Safe: the window lives as long as the program.
+        unsafe {
+            if p.on {
+                SetWindowPos(h.0, level, x, y, wide, high, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            } else {
+                ShowWindow(h.0, SW_HIDE);
+            }
+        }
     }
-    #[cfg(target_os = "linux")]
-    if LAYERED.load(Relaxed) {
-        if let Ok(g) = w.gtk_window() {
-            layer::panel(&g, p.left, p.back);
+    #[cfg(not(windows))]
+    {
+        if !p.on {
+            let _ = w.hide();
+            return;
+        }
+        // Only for desktops that can't do it the other way.
+        let _ = w.set_always_on_top(!p.back);
+        #[cfg(target_os = "linux")]
+        if LAYERED.load(Relaxed) {
+            if let Ok(g) = w.gtk_window() {
+                layer::panel(&g, p.left, p.back);
+            }
         }
         let _ = w.show();
-        return;
     }
-    let _ = w.set_always_on_top(!p.back);
-    let _ = w.set_always_on_bottom(p.back);
-    if let (Ok(Some(m)), Ok(size)) = (w.primary_monitor(), w.outer_size()) {
-        let (area, gap) = (m.work_area(), (12.0 * m.scale_factor()) as i32);
-        let x = if p.left { gap } else { area.size.width as i32 - size.width as i32 - gap };
-        let _ = w.set_position(tauri::PhysicalPosition::new(area.position.x + x, area.position.y + gap));
-    }
-    let _ = w.show();
 }
 
 fn open_main(app: &AppHandle) {
@@ -493,6 +509,8 @@ fn windows(app: &tauri::App) -> tauri::Result<()> {
         .resizable(cfg!(target_os = "linux"))
         .skip_taskbar(true)
         .focused(false)
+        // It must not take the keyboard from whatever is being used.
+        .focusable(cfg!(target_os = "linux"))
         .visible(false)
         .build()?;
     #[cfg(target_os = "linux")]

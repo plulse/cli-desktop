@@ -2,8 +2,12 @@ const MOST = 15
 let view
 let timer
 
+let latest = 0
 async function draw() {
-  view = await call('view')
+  const mine = ++latest
+  const v = await call('view')
+  if (mine !== latest) return // a newer one is on its way
+  view = v
   look(view.settings)
   const l = view.tasks.filter(t => !t.done)
   const list = document.getElementById('list')
@@ -14,7 +18,7 @@ async function draw() {
   }))
   if (l.length > MOST) list.append(make('div', { className: 'empty', textContent: `and ${l.length - MOST} more` }))
   if (!l.length) list.append(make('div', { className: 'empty', textContent: 'Nothing to do.' }))
-  call('fit', { height: Math.ceil(document.getElementById('panel').getBoundingClientRect().height) })
+  fit()
 }
 
 /** It goes from the list at once, so there is a while to take that back. */

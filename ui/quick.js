@@ -6,7 +6,6 @@ let picked = -1
 let said = null
 let turn = 0
 
-const fit = () => call('fit', { height: Math.ceil(document.getElementById('quick').getBoundingClientRect().height) })
 const close = () => { turn++; call('hide_quick') }
 
 function draw() {
@@ -84,6 +83,7 @@ document.onkeydown = async e => {
 }
 
 async function opened() {
+  last = 0
   turn++
   prompt.value = ''
   hits = []

@@ -1,8 +1,10 @@
 //! Notes and tasks, and how two copies of them are joined. notes-format/README.md has the rules.
+use crate::due::{Due, Plan, Repeat};
+use chrono::{NaiveDate, NaiveDateTime};
 use regex::Regex;
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Deletions are remembered for this long, in milliseconds.
@@ -34,11 +36,57 @@ impl Item {
     pub fn place(&self) -> i64 {
         self.detail("place").and_then(Value::as_i64).unwrap_or(self.made)
     }
-    /// The other details as the launcher writes them, which decides a tie.
-    pub fn repeats(&self) -> bool {
-        !self.note && self.detail("repeat").is_some()
+    fn due_in(&self, name: &str) -> Option<Due> {
+        Due::read(self.detail(name)?.as_str()?)
+    }
+    pub fn due(&self) -> Option<Due> {
+        self.due_in("due").filter(|_| !self.note)
+    }
+    /// It needs a day to count from.
+    pub fn repeat(&self) -> Option<Repeat> {
+        self.due()?;
+        Repeat::read(self.detail("repeat")?.as_str()?)
+    }
+    /// When a repeating one was meant to be, if just this one was moved.
+    pub fn slot(&self) -> Option<Due> {
+        self.due_in("slot")
+    }
+    /// For a repeating one: the day it was last ticked, when it was due then, and its slot if it had one.
+    fn last(&self) -> Option<(NaiveDate, Due, Option<Due>)> {
+        let l = self.detail("last")?.as_array()?;
+        let l = l.iter().map(|d| Due::read(d.as_str()?)).collect::<Option<Vec<_>>>()?;
+        match l[..] {
+            [day, due] if !day.timed => Some((day.at.date(), due, None)),
+            [day, due, slot] if !day.timed => Some((day.at.date(), due, Some(slot))),
+            _ => None,
+        }
+    }
+    /// A repeating one that was ticked today stays ticked until tomorrow, unless it has caught up only as far as today.
+    pub fn resting(&self, today: NaiveDate) -> bool {
+        self.repeat().is_some()
+            && self.last().is_some_and(|l| l.0 == today)
+            && self.due().is_some_and(|d| d.at.date() > today)
+    }
+    pub fn ticked(&self, today: NaiveDate) -> bool {
+        self.done || self.resting(today)
     }
 
+    /// Changes one detail, or takes it away. The rest stay, whoever wrote them.
+    fn set(&mut self, name: &str, v: Option<Value>) {
+        self.extra.retain(|(k, _)| k != name);
+        if let Some(v) = v {
+            self.extra.push((name.into(), v));
+            self.extra.sort_by(|a, b| utf16(&a.0, &b.0));
+        }
+    }
+    fn time(&mut self, due: Option<Due>, repeat: Option<Repeat>, slot: Option<Due>) {
+        self.set("due", due.map(|d| d.to_string().into()));
+        self.set("repeat", repeat.map(|r| r.to_string().into()));
+        self.set("slot", slot.map(|d| d.to_string().into()));
+        self.set("last", None);
+    }
+
+    /// The other details as the launcher writes them, which decides a tie.
     fn extra_text(&self) -> String {
         if self.extra.is_empty() {
             return String::new();
@@ -94,6 +142,50 @@ pub fn live(l: &[Item], note: bool) -> Vec<&Item> {
     let mut v: Vec<&Item> = l.iter().filter(|i| i.note == note && !i.gone).collect();
     v.sort_by(|a, b| b.pinned().cmp(&a.pinned()).then(a.place().cmp(&b.place())).then_with(|| utf16(&a.id, &b.id)));
     v
+}
+
+/// The new places that move the item at `from` to `to`, in a list as it is shown. Only that one changes unless its new
+/// neighbours leave no number free, because a change here can beat an edit of the same item elsewhere.
+pub fn moved(l: &[&Item], from: usize, to: usize) -> HashMap<String, i64> {
+    const GAP: i64 = 1000;
+    let mut new = HashMap::new();
+    if from == to || from >= l.len() || to >= l.len() {
+        return new;
+    }
+    let mut rest = l.to_vec();
+    let i = rest.remove(from);
+    let before = to.checked_sub(1).map(|b| rest[b].place());
+    let after = rest.get(to).map(|x| x.place());
+    let place = match (before, after) {
+        (None, Some(a)) => a.saturating_sub(GAP),
+        (Some(b), None) => b.saturating_add(GAP),
+        (Some(b), Some(a)) if a.saturating_sub(b) > 1 => b + (a - b) / 2,
+        (Some(b), _) => {
+            let mut last = b.saturating_add(1);
+            let place = last;
+            for x in &rest[to..] {
+                if x.place() > last {
+                    break;
+                }
+                last = last.saturating_add(1);
+                new.insert(x.id.clone(), last);
+            }
+            place
+        }
+        (None, None) => return new,
+    };
+    new.insert(i.id.clone(), place);
+    new
+}
+
+/// The tags in some words, such as #work. #6 is a size and not a tag.
+pub fn tags(s: &str) -> BTreeSet<String> {
+    s.split_whitespace()
+        .filter_map(|w| w.strip_prefix('#'))
+        .map(|w| w.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).next().unwrap_or(""))
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .map(|w| format!("#{}", w.to_lowercase()))
+        .collect()
 }
 
 fn quote(s: &str, out: &mut String) {
@@ -251,6 +343,14 @@ impl Book {
     }
 
     pub fn add(&mut self, note: bool, text: &str, now: i64) -> bool {
+        self.put(note, text, None, None, now)
+    }
+
+    pub fn add_task(&mut self, p: &Plan, now: i64) -> bool {
+        self.put(false, &p.text, p.due, p.repeat, now)
+    }
+
+    fn put(&mut self, note: bool, text: &str, due: Option<Due>, repeat: Option<Repeat>, now: i64) -> bool {
         let text = tidy(note, text);
         if text.is_empty() {
             return false;
@@ -258,7 +358,7 @@ impl Book {
         // Later than every other, so that it goes last even if a clock was wrong once.
         let made = self.items.iter().map(|i| i.made.max(i.place()) + 1).max().unwrap_or(0).max(now);
         let id = uuid::Uuid::new_v4().to_string();
-        self.items.push(Item {
+        let mut item = Item {
             id: id.clone(),
             note,
             text,
@@ -267,7 +367,9 @@ impl Book {
             changed: now,
             gone: false,
             extra: vec![],
-        });
+        };
+        item.time(due, repeat, None);
+        self.items.push(item);
         self.remember(if note { "added note" } else { "added task" }, vec![(None, id, now)]);
         true
     }
@@ -282,17 +384,66 @@ impl Book {
         self.change(what, &[id], now, |i| i.text = text.clone())
     }
 
-    /// Ticking a repeating task has to move it to its next time. Marking it as done would stop it repeating,
-    /// so it is left alone until this program can work out the next time.
-    pub fn tick(&mut self, id: &str, now: i64) -> bool {
+    /// One that repeats isn't marked as done but moves on to its next time. It stays one item, so two devices can't
+    /// make two of the next. Ticking it again the same day puts it back. `at` is the time here, for the user.
+    pub fn tick(&mut self, id: &str, now: i64, at: NaiveDateTime) -> bool {
         let Some(i) = self.get(id).filter(|i| !i.note) else {
             return false;
         };
-        if !i.done && i.repeats() {
-            return false;
+        let what = if i.ticked(at.date()) { "unticked task" } else { "ticked task" };
+        let (Some(due), Some(repeat), false) = (i.due(), i.repeat(), i.done) else {
+            return self.change(what, &[id], now, |i| i.done = !i.done);
+        };
+        if let Some((_, due, slot)) = i.last().filter(|_| i.resting(at.date())) {
+            return self.change(what, &[id], now, |i| i.time(Some(due), Some(repeat), slot));
         }
-        let what = if i.done { "unticked task" } else { "ticked task" };
-        self.change(what, &[id], now, |i| i.done = !i.done)
+        let slot = i.slot();
+        let Some(next) = repeat.next(due, slot, at) else { return false };
+        let last = [Some(Due::day(at.date())), Some(due), slot];
+        let last: Vec<Value> = last.into_iter().flatten().map(|d| d.to_string().into()).collect();
+        self.change(what, &[id], now, |i| {
+            i.time(Some(next), Some(repeat), None);
+            i.set("last", Some(last.clone().into()));
+        })
+    }
+
+    /// Changes when a task is due and how often. With only a time, one that repeats moves just this once.
+    pub fn plan(&mut self, id: &str, p: Option<&Plan>, now: i64) -> bool {
+        let Some(i) = self.get(id).filter(|i| !i.note) else {
+            return false;
+        };
+        let (due, mut repeat) = p.map_or((None, None), |p| (p.due, p.repeat));
+        let mut slot = None;
+        if let (Some(d), None, Some(r)) = (due, repeat, i.repeat()) {
+            repeat = Some(r);
+            slot = i.slot().or(i.due()).filter(|s| *s != d);
+        }
+        self.change("changed when a task is due", &[id], now, |i| i.time(due, repeat, slot))
+    }
+
+    pub fn pin(&mut self, id: &str, now: i64) -> bool {
+        let Some(i) = self.get(id) else { return false };
+        let what = if i.pinned() { "unpinned" } else { "pinned" };
+        self.change(what, &[id], now, |i| {
+            let on = i.pinned();
+            i.set("pinned", (!on).then_some(Value::Bool(true)))
+        })
+    }
+
+    /// Moves one up or down among those it is shown with: past a pinned or a ticked one it would spring back.
+    pub fn shift(&mut self, id: &str, by: isize, now: i64, today: NaiveDate) -> bool {
+        let Some(i) = self.get(id) else { return false };
+        let near: Vec<&Item> = live(&self.items, i.note)
+            .into_iter()
+            .filter(|x| x.pinned() == i.pinned() && x.ticked(today) == i.ticked(today))
+            .collect();
+        let from = near.iter().position(|x| x.id == id);
+        let Some((from, to)) = from.and_then(|f| Some((f, f.checked_add_signed(by)?))) else {
+            return false;
+        };
+        let new = moved(&near, from, to);
+        let ids: Vec<&str> = new.keys().map(String::as_str).collect();
+        self.change("moved", &ids, now, |i| i.set("place", new.get(&i.id).map(|p| (*p).into())))
     }
 
     /// The words and details go too: only the fact that it was deleted is kept.

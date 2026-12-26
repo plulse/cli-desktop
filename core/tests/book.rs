@@ -1,3 +1,5 @@
+use chrono::{NaiveDate, NaiveDateTime};
+use cli_core::due::Plan;
 use cli_core::notes::*;
 
 fn words(b: &Book, note: bool) -> Vec<String> {
@@ -19,10 +21,10 @@ fn changes_and_undo() {
     assert!(!b.add(false, "  ", 11));
     assert_eq!(words(&b, false), ["first", "two words", "last"]);
     let two = id(&b, "two words");
-    assert!(b.tick(&two, 20) && b.edit(&two, "2 words", 21) && b.delete(&two, 22));
+    assert!(b.tick(&two, 20, noon()) && b.edit(&two, "2 words", 21) && b.delete(&two, 22));
     assert_eq!(words(&b, false), ["first", "last"]);
     assert!(!write(&b.items).contains("words"), "a deletion keeps no words");
-    assert!(!b.edit(&two, "ghost", 23) && !b.tick(&two, 23));
+    assert!(!b.edit(&two, "ghost", 23) && !b.tick(&two, 23, noon()));
     for want in ["x 2 words", "x two words", "two words"] {
         assert!(b.undo(30).unwrap().1);
         assert_eq!(words(&b, false)[1], want);
@@ -41,7 +43,7 @@ fn undo_leaves_a_later_change_from_elsewhere() {
     let mut b = Book::default();
     b.add(false, "plate", 1);
     let i = id(&b, "plate");
-    b.tick(&i, 2);
+    b.tick(&i, 2, noon());
     let mut theirs = b.items.clone();
     theirs[0].text = "plate, 6 mm".into();
     theirs[0].changed = 50;
@@ -71,8 +73,8 @@ fn clearing_ticked() {
     }
     assert!(!b.clear_ticked(2));
     let (x, y) = (id(&b, "a"), id(&b, "c"));
-    b.tick(&x, 3);
-    b.tick(&y, 3);
+    b.tick(&x, 3, noon());
+    b.tick(&y, 3, noon());
     assert!(b.clear_ticked(4));
     assert_eq!(words(&b, false), ["b"]);
     b.undo(5);
@@ -96,25 +98,71 @@ fn files_that_are_not_ours() {
     }
 }
 
+fn noon() -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2027, 1, 4).unwrap().and_hms_opt(12, 0, 0).unwrap()
+}
+
 #[test]
-fn a_repeating_task_is_not_ticked_as_done() {
-    let file = |done| {
-        format!(
-            r#"{{"app":"cli-notes","version":1,"items":[{{"id":"a","kind":"task","text":"bins","done":{done},"made":1,"changed":1,"deleted":false,"due":"2027-01-05","repeat":"1 week","slot":"2027-01-04"}}]}}"#
-        )
-    };
-    let read = |s: String| match parse(&s).unwrap() {
-        Read::Items(i) => Book::new(i),
-        r => panic!("{r:?}"),
-    };
-    let mut b = read(file(false));
-    let before = write(&b.items);
-    assert!(!b.tick("a", 5));
-    assert_eq!(write(&b.items), before);
-    assert!(b.edit("a", "bins out", 6));
-    let after = write(&b.items);
-    assert!(after.contains(r#""repeat":"1 week""#) && after.contains(r#""slot":"2027-01-04""#), "{after}");
-    // One that an older program ticked can be put right.
-    let mut b = read(file(true));
-    assert!(b.tick("a", 5) && !b.items[0].done);
+fn repeating() {
+    let mut b = Book::default();
+    b.add_task(&Plan::split("bins #home every tue", noon()), 1);
+    let i = id(&b, "bins #home");
+    let details = |b: &Book| write(&b.items).split("\"deleted\":false").nth(1).unwrap().trim_end_matches("}]}").to_string();
+    assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#);
+    b.plan(&i, Plan::typed("wed 9am", noon()).as_ref(), 2);
+    assert_eq!(details(&b), r#","due":"2027-01-06T09:00","repeat":"1 week","slot":"2027-01-05""#, "just this one");
+    b.plan(&i, Plan::typed("5 jan", noon()).as_ref(), 3);
+    assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#, "moved back");
+    b.tick(&i, 4, noon());
+    assert!(b.items[0].resting(noon().date()) && !b.items[0].done);
+    assert!(!b.clear_ticked(5), "one that rests is not cleared away");
+    b.undo(6);
+    assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#);
+    b.plan(&i, None, 7);
+    assert_eq!(details(&b), "");
+    b.tick(&i, 8, noon());
+    assert!(b.items[0].done);
+}
+
+#[test]
+fn details_from_elsewhere_stay() {
+    let file = r#"{"app":"cli-notes","version":1,"items":[{"id":"a","kind":"task","text":"bins","done":true,"made":1,"changed":1,"deleted":false,"due":"2027-01-05","new":["x",1],"repeat":"1 week","slot":15}]}"#;
+    let Read::Items(l) = parse(file).unwrap() else { panic!() };
+    let mut b = Book::new(l);
+    // An older program ticked it. Putting that right changes nothing else.
+    assert!(b.tick("a", 5, noon()) && !b.items[0].done);
+    assert!(b.pin("a", 6) && b.edit("a", "bins out", 7));
+    let s = write(&b.items);
+    assert!(s.contains(r#""due":"2027-01-05","new":["x",1],"pinned":true,"repeat":"1 week","slot":15}"#), "{s}");
+}
+
+#[test]
+fn pins_and_moves() {
+    let mut b = Book::default();
+    for t in ["one", "two", "three", "four"] {
+        b.add(false, t, 1);
+    }
+    let today = noon().date();
+    let (one, three, four) = (id(&b, "one"), id(&b, "three"), id(&b, "four"));
+    assert!(b.shift(&three, -1, 2, today));
+    assert_eq!(words(&b, false), ["one", "three", "two", "four"]);
+    assert!(!b.shift(&one, -1, 3, today) && !b.shift(&four, 1, 3, today));
+    b.pin(&four, 4);
+    assert_eq!(words(&b, false), ["four", "one", "three", "two"]);
+    assert!(!b.shift(&four, 1, 5, today), "a pinned one stays above the rest");
+    b.tick(&three, 6, noon());
+    b.shift(&one, 1, 7, today);
+    assert_eq!(words(&b, false), ["four", "x three", "two", "one"], "it passes over a ticked one");
+    for _ in 0..4 {
+        b.undo(8);
+    }
+    assert_eq!(words(&b, false), ["one", "two", "three", "four"]);
+    b.add(false, "five", 9);
+    assert_eq!(words(&b, false).last().unwrap(), "five");
+}
+
+#[test]
+fn finding_tags() {
+    let l: Vec<String> = tags("#Work bolts #6 a#b #site-2, #6mm\n#ünï").into_iter().collect();
+    assert_eq!(l, ["#6mm", "#site-2", "#work", "#ünï"]);
 }

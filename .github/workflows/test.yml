@@ -22,7 +22,16 @@ jobs:
             target
           key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-layer-shell-dev
+        # Only the downloads are cut short and tried again, so that a slow server can't hold everything up.
+        run: |
+          l="libwebkit2gtk-4.1-dev libgtk-layer-shell-dev"
+          for n in 1 2 3 4; do
+            sudo timeout 60 apt-get update -qq && sudo timeout 150 apt-get install -y -qq --download-only $l && break
+            [ $n -lt 4 ] || exit 1
+            echo "Slow or failed, trying again."
+            sleep 5
+          done
+          sudo apt-get install -y -qq $l
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

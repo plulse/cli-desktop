@@ -14,6 +14,7 @@ Notes and tasks for Linux (Arch, KDE on Wayland) and Windows. README.md says how
 
 - Add 0.1 for features and 0.0.1 for fixes. The version is in `app/Cargo.toml`, `Cargo.lock` and `packaging/arch/PKGBUILD`, with an entry at the top of `CHANGELOG.md`.
 - Push finished, tested commits to `main` without asking. Release only when the user says so, such as "push 1.1.0". The release makes the `v` tag.
+- Test each commit once. A release uses the checks that commit already passed on `main`, and only runs them if there are none.
 - Never rewrite history or move a tag without asking.
 
 ## Before pushing

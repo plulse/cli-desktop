@@ -18,12 +18,36 @@ jobs:
           [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY. Add it in Settings > Secrets and variables > Actions, under Repository secrets, then run this again."; exit 1; }
           [ "$(printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d 2>/dev/null | tar tz 2>/dev/null | sort | xargs)" = "pacman.key updater.key" ] || { echo "::error::SIGNING_KEY is not complete, or belongs to something else. Copy the whole text again."; exit 1; }
 
-  test:
+  # Each commit is tested once. The tests only run here if this very commit has not passed them on main.
+  tested:
     needs: key
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" --jq .total_count)
+          if [ "$n" -gt 0 ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$GITHUB_SHA has already passed the tests."
+          else
+            echo "::notice::$GITHUB_SHA has not passed the tests yet, so they run now."
+          fi
+
+  test:
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
     uses: ./.github/workflows/test.yml
 
   windows:
-    needs: test
+    needs: [tested, test]
+    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tested.outputs.passed == 'true' || needs.test.result == 'success') }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -53,7 +77,8 @@ jobs:
           path: dist
 
   arch:
-    needs: test
+    needs: [tested, test]
+    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tested.outputs.passed == 'true' || needs.test.result == 'success') }}
     runs-on: ubuntu-24.04
     container: archlinux:latest
     timeout-minutes: 40
@@ -81,6 +106,8 @@ jobs:
 
   publish:
     needs: [windows, arch]
+    # Said in full, since a job is otherwise left out when the tests before it were.
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.arch.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

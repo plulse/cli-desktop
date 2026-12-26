@@ -17,7 +17,6 @@ CLI Launcher, CLI Desktop and CLI Keyboard carry this part word for word. Change
 - **Sessions:** start a new one for each batch of work, named after it, such as "Launcher 1.16: checklists on PC", in the **CLI apps** environment.
 - **Shared notes file:** its rules are in `notes-format/` in `plulse/cli-launcher`. Change them there first.
 
-
 ## Only here
 
 - **Never lose a note.** Save this computer's own copy first, and never change or delete a conflict copy.

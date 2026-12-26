@@ -8,12 +8,14 @@ on:
       - app/tauri.conf.json
       - app/src/update.rs
       - app/tests/install.ps1
+      - app/tests/windows.ps1
   pull_request:
     paths:
       - .github/workflows/installer.yml
       - app/tauri.conf.json
       - app/src/update.rs
       - app/tests/install.ps1
+      - app/tests/windows.ps1
 permissions:
   contents: read
 jobs:

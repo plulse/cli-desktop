@@ -1,27 +1,39 @@
 # CLI Desktop
 
-Notes and tasks for Linux (Arch, KDE on Wayland) and Windows. README.md says how the code is laid out and how to test and publish.
+Notes and tasks for Linux (Arch, KDE on Wayland) and Windows. `README.md` says how the code is laid out and how to test and publish.
 
-## Rules
+## The same in all three apps
 
-- **Never lose a note.** Save this computer's own copy first, and never change or delete a conflict copy. Test with made-up files only, never the user's.
-- **Follow `notes-format/` exactly.** It belongs to plulse/cli-launcher: change it there first, copy it here, and name the commit in `SOURCE.md`. `packaging/format-check.sh` checks that. Don't change or release the launcher from here.
+CLI Launcher, CLI Desktop and CLI Keyboard carry this part word for word. Change it in `plulse/cli-launcher` first, then tell the other two sessions.
+
+- **Pushing:** finished, tested commits go to `main` without asking. Push once per finished update, not after each step. Try things out on a separate branch. No pull requests unless asked, and never rewrite history or move a tag without asking.
+- **Versions:** up 0.1 for features, 0.0.1 for fixes. Nothing else.
+- **Testing:** GitHub tests every push that changes more than text. Each change is tested once: a release uses the pass it already has on `main`, and only runs what is missing. Run the tests a change needs here before pushing, and look at pictures of any screen that changed. Slow tests that only matter to a release run before a release.
+- **Releasing:** only when the owner says so, such as "release 1.15.0". Yes to a feature or a plan is not yes to a release. GitHub builds, signs, checks and publishes. Then download the published file, check its version, key and permissions, and only then say it can be installed.
+- **Waiting:** wait to be told when a run is finished instead of checking again and again, because each check rereads the whole conversation.
+- **Replies:** tag important claims 🟢 **[Certain]** with hard evidence, 🟡 **[Likely]** for a strong inference, 🔴 **[Guessing]** when filling a gap. Use APA references for outside sources. Point out better options. Any length is fine, but don't repeat things at the end. Say plainly what was not tested, and what the owner has to try.
+- **Public repository:** never commit signing keys, real names, email addresses or real notes. Test data is made up.
+- **Keys:** the signing key stays the same for good, or installed copies can't update.
+- **Sessions:** start a new one for each batch of work, named after it, such as "Launcher 1.16: checklists on PC", in the **CLI apps** environment.
+- **Shared notes file:** its rules are in `notes-format/` in `plulse/cli-launcher`. Change them there first.
+
+
+## Only here
+
+- **Never lose a note.** Save this computer's own copy first, and never change or delete a conflict copy.
+- **`notes-format/` is a copy.** Follow it exactly, and name the launcher commit it came from in `SOURCE.md`. `packaging/format-check.sh` fails if it differs from that commit, and warns if the launcher has changed since. Don't change or release the launcher from here.
 - **Commands** use the same words and answers as the launcher.
-- **Privacy.** Notes go nowhere except the chosen file, and the internet is only for updates. This repository is public: never commit keys, notes or personal details.
-- **The updater and pacman keys must stay the same**, or installed copies refuse updates.
+- **Internet** is only for updates. Notes go nowhere except the chosen file.
+- **Two signing keys:** one for the Windows updater and one for pacman.
+- **The version** is in `app/Cargo.toml`, `Cargo.lock` and `packaging/arch/PKGBUILD`, with an entry at the top of `CHANGELOG.md`. The release makes the `v` tag.
 
-## Versions and releases
+## Tests
 
-- Add 0.1 for features and 0.0.1 for fixes. The version is in `app/Cargo.toml`, `Cargo.lock` and `packaging/arch/PKGBUILD`, with an entry at the top of `CHANGELOG.md`.
-- Push finished, tested commits to `main` without asking. Release only when the user says so, such as "push 1.1.0". The release makes the `v` tag.
-- Test each commit once. A release uses the checks that commit already passed on `main`, and only runs those that are missing.
-- Push once per finished update, not after each step. To try something on Windows, use a separate branch.
-- The Windows installer test is slow, so it runs before a release, or when the installer or updater changes. If another file starts to matter to them, add it in `installer.yml`. Nothing is tested when only `README.md`, `CLAUDE.md` or `CHANGELOG.md` changes.
-- Never rewrite history or move a tag without asking.
-
-## Before pushing
-
-`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. For a change to the windows, also look at it running. GitHub tests Linux, Arch and Windows, and takes pictures. Say plainly what was not tested.
+- Before pushing: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. For a change to the windows, also look at it running.
+- GitHub tests Linux, Arch and Windows, and takes pictures. It skips a push that only changes `README.md`, `CLAUDE.md` or `CHANGELOG.md`.
+- The Windows installer test is slow, so it runs before a release, or when the installer or updater changes. If another file starts to matter to them, add it in `installer.yml`.
+- In a test of the real program, wait for its window and not for a fixed time.
+- After a release, check the three pacman signatures against `packaging/cli-desktop.asc`, and the one in `latest.json` against the key in `app/tauri.conf.json`.
 
 ## Things that were hard to find
 

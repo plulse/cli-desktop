@@ -26,8 +26,16 @@ function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-
 function Texts { ((Get-Content -Raw $file | ConvertFrom-Json).items | Where-Object { -not $_.deleted }).text }
 function Must($ok, $what) { if ($ok) { "ok: $what" } else { Shot 'failed'; throw "failed: $what. In the file: $(Texts)" } }
 
+# The first start can take much longer on a busy computer, and whatever is typed before then goes to another program.
+function global:Opened { # install.ps1 uses it too
+    for ($i = 0; $i -lt 90 -and -not (Get-Process cli-desktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'CLI Desktop'); $i++) { Start-Sleep 1 }
+    if ($i -ge 90) { throw 'failed: the window did not open' }
+    "the window opened after $i s"
+    Start-Sleep 5
+}
+
 $app = Start-Process $exe -PassThru
-Start-Sleep 12
+Opened
 Shot '1-start'
 Press 'task from the desk{ENTER}'
 Press '25.4mm in{ENTER}'

@@ -45,7 +45,7 @@ $env:CLI_DESKTOP_DIR = Join-Path $env:RUNNER_TEMP 'cli-desktop-test'
 $own = Join-Path $env:CLI_DESKTOP_DIR 'notes'
 Offer '98.0.0' # the wrong signature for this file
 Start-Process $env:APP
-Start-Sleep 8
+Opened
 Press 'update{ENTER}'
 Start-Sleep 12
 Must ((Installed) -eq '98.0.0' -and (Get-Process cli-desktop)) 'an update with the wrong signature is refused'

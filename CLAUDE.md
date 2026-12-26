@@ -34,6 +34,9 @@ CLI Launcher, CLI Desktop and CLI Keyboard carry this part word for word. Change
 - GitHub tests Linux, Arch and Windows, and takes pictures. It skips a push that only changes `README.md`, `CLAUDE.md` or `CHANGELOG.md`.
 - The Windows installer test is slow, so it runs before a release, or when the installer or updater changes. If another file starts to matter to them, add it in `installer.yml`.
 - In a test of the real program, wait for its window and not for a fixed time.
+- When the look changes, send the owner a picture of it at the settings they use, before asking about a release.
+- A release can be started while the checks are still running. It builds meanwhile, waits for them, and publishes only if they pass.
+- The installer test builds without full optimising, to save time. What is released is built in full.
 - After a release, check the three pacman signatures against `packaging/cli-desktop.asc`, and the one in `latest.json` against the key in `app/tauri.conf.json`.
 
 ## Things that were hard to find

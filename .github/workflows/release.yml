@@ -18,7 +18,7 @@ jobs:
           [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY. Add it in Settings > Secrets and variables > Actions, under Repository secrets, then run this again."; exit 1; }
           [ "$(printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d 2>/dev/null | tar tz 2>/dev/null | sort | xargs)" = "pacman.key updater.key" ] || { echo "::error::SIGNING_KEY is not complete, or belongs to something else. Copy the whole text again."; exit 1; }
 
-  # Each commit is tested once. Tests only run here if this very commit has not passed them on main.
+  # Each commit is tested once. What it has passed on main counts, what is running there is waited for, and only the rest runs here.
   tested:
     needs: key
     runs-on: ubuntu-24.04
@@ -34,29 +34,52 @@ jobs:
         run: |
           set -eu
           for w in test installer; do
-            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" --jq .total_count)
-            if [ "$n" -gt 0 ]; then
-              echo "$w=passed" >> "$GITHUB_OUTPUT"
-              echo "::notice::$w.yml: this commit has already passed."
-            else
-              echo "::notice::$w.yml: this commit has not passed yet, so it runs now."
-            fi
+            s=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=1" --jq '.workflow_runs[0] | if . == null then "none" elif .status != "completed" then "running" else .conclusion end')
+            case "$s" in
+              success) r=passed ;;
+              running) r=wait ;;
+              *) r=run ;;
+            esac
+            echo "$w=$r" >> "$GITHUB_OUTPUT"
+            echo "::notice::$w.yml on this commit: $s, so $r."
+          done
+
+  waited:
+    needs: tested
+    if: needs.tested.outputs.test == 'wait' || needs.tested.outputs.installer == 'wait'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WAIT: ${{ needs.tested.outputs.test == 'wait' && 'test' || '' }} ${{ needs.tested.outputs.installer == 'wait' && 'installer' || '' }}
+        run: |
+          set -eu
+          for w in $WAIT; do
+            while :; do
+              s=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=1" --jq '.workflow_runs[0] | if .status == "completed" then .conclusion else "running" end' || echo running)
+              [ "$s" = running ] || break
+              sleep 15
+            done
+            echo "$w.yml: $s"
+            [ "$s" = success ] || { echo "::error::$w.yml did not pass on this commit, so nothing is released."; exit 1; }
           done
 
   test:
     needs: tested
-    if: needs.tested.outputs.test != 'passed'
+    if: needs.tested.outputs.test == 'run'
     uses: ./.github/workflows/test.yml
 
-  # Alongside the builds, to save time. Nothing is published unless it passes.
   installer:
     needs: tested
-    if: needs.tested.outputs.installer != 'passed'
+    if: needs.tested.outputs.installer == 'run'
     uses: ./.github/workflows/installer.yml
 
+  # The builds run alongside all that, to save time. Nothing is published unless everything passes.
   windows:
-    needs: [tested, test]
-    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tested.outputs.test == 'passed' || needs.test.result == 'success') }}
+    needs: tested
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -86,8 +109,7 @@ jobs:
           path: dist
 
   arch:
-    needs: [tested, test]
-    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tested.outputs.test == 'passed' || needs.test.result == 'success') }}
+    needs: tested
     runs-on: ubuntu-24.04
     container: archlinux:latest
     timeout-minutes: 40
@@ -114,9 +136,12 @@ jobs:
           path: dist
 
   publish:
-    needs: [tested, installer, windows, arch]
-    # Said in full, since a job is otherwise left out when the tests before it were.
-    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.arch.result == 'success' && (needs.tested.outputs.installer == 'passed' || needs.installer.result == 'success') }}
+    needs: [tested, waited, test, installer, windows, arch]
+    # Said in full, since a job is otherwise left out when one before it was.
+    if: >-
+      ${{ !cancelled() && needs.windows.result == 'success' && needs.arch.result == 'success'
+      && (needs.tested.outputs.test == 'passed' || needs.test.result == 'success' || (needs.tested.outputs.test == 'wait' && needs.waited.result == 'success'))
+      && (needs.tested.outputs.installer == 'passed' || needs.installer.result == 'success' || (needs.tested.outputs.installer == 'wait' && needs.waited.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

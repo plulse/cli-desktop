@@ -18,31 +18,39 @@ jobs:
           [ -n "$SIGNING_KEY" ] || { echo "::error::There is no repository secret named SIGNING_KEY. Add it in Settings > Secrets and variables > Actions, under Repository secrets, then run this again."; exit 1; }
           [ "$(printf %s "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d 2>/dev/null | tar tz 2>/dev/null | sort | xargs)" = "pacman.key updater.key" ] || { echo "::error::SIGNING_KEY is not complete, or belongs to something else. Copy the whole text again."; exit 1; }
 
-  # Each commit is tested once. What it has passed on main counts, what is running there is waited for, and only the rest runs here.
+  # The same code is tested once. What it has passed on any branch counts, what is running is waited for, and only the rest runs here.
   tested:
     needs: key
     runs-on: ubuntu-24.04
     permissions:
       actions: read
+      contents: read
     outputs:
       test: ${{ steps.look.outputs.test }}
       installer: ${{ steps.look.outputs.installer }}
+      runs: ${{ steps.look.outputs.runs }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          runs=
           for w in test installer; do
-            s=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=1" --jq '.workflow_runs[0] | if . == null then "none" elif .status != "completed" then "running" else .conclusion end')
-            case "$s" in
-              success) r=passed ;;
-              running) r=wait ;;
+            said=$(tools/tested.sh $w)
+            case "$said" in
+              passed*) r=passed ;;
+              running*) r=wait; runs="$runs ${said#running }" ;;
               *) r=run ;;
             esac
             echo "$w=$r" >> "$GITHUB_OUTPUT"
-            echo "::notice::$w.yml on this commit: $s, so $r."
+            echo "::notice::$w.yml, this code: $said, so $r."
           done
+          echo "runs=$runs" >> "$GITHUB_OUTPUT"
 
   waited:
     needs: tested
@@ -54,17 +62,17 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          WAIT: ${{ needs.tested.outputs.test == 'wait' && 'test' || '' }} ${{ needs.tested.outputs.installer == 'wait' && 'installer' || '' }}
+          RUNS: ${{ needs.tested.outputs.runs }}
         run: |
           set -eu
-          for w in $WAIT; do
+          for id in $RUNS; do
             while :; do
-              s=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=1" --jq '.workflow_runs[0] | if .status == "completed" then .conclusion else "running" end' || echo running)
+              s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq 'if .status == "completed" then .conclusion else "running" end' || echo running)
               [ "$s" = running ] || break
               sleep 15
             done
-            echo "$w.yml: $s"
-            [ "$s" = success ] || { echo "::error::$w.yml did not pass on this commit, so nothing is released."; exit 1; }
+            echo "$id: $s"
+            [ "$s" = success ] || { echo "::error::Run $id did not pass, so nothing is released."; exit 1; }
           done
 
   test:

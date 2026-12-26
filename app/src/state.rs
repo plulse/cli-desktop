@@ -35,6 +35,7 @@ weight 2400x1200x6          plate, in mm
 310ub40.4 6m x4             steel by the metre: ub, uc, pfc
 100x50x3 rhs 6m             also shs, chs, ea, ua, flat
 tap m12, bolt m12           drill, spanner and hole
+tap 1/2 unc                 or unf, and bolt 1/2
 open <program, folder or site>, web <search>
 alias <word> = <program>, unalias <word>
 routine <word> = <command>, <command>
@@ -952,7 +953,7 @@ mod tests {
             ("note del 0", "There is no note 0."),
             ("note del 1", "deleted: check welds"),
             ("undo", "undone: deleted note"),
-            ("tap", "Use: tap m12, or tap m12x1.5 for a fine thread. M3 to M36"),
+            ("tap", "Use: tap m12, tap m12x1.5, tap 1/2 unc or tap 10-32. M3 to M36, #4 to 1 1/2 in"),
             ("torch", "torch only works on the phone."),
             ("sync", "No notes file is chosen. Type options."),
         ] {

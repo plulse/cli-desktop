@@ -24,7 +24,7 @@ Type `help` for every command. A task can be due or repeat: `task order plate fr
 
 `remind 3pm <what>` adds a task with a time, so the phone gets it too. `done week` lists what you ticked, `week` is a weekly review, and `streak gym` shows how many times in a row you did a repeating task.
 
-`310ub40.4 6m x4` or `100x50x3 rhs 6m` gives the weight of steel, `tap m12` the tapping drill, and `bolt m12` the spanner and clearance hole.
+`310ub40.4 6m x4` or `100x50x3 rhs 6m` gives the weight of steel, `tap m12` the tapping drill, and `bolt m12` the spanner and clearance hole. Both know UNC and UNF: `tap 1/2 unc`.
 
 Notifications for tasks and the timer need the program to be running, so turn on "start with the computer" in the options (ctrl+,).
 

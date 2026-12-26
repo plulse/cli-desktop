@@ -3,8 +3,8 @@ use crate::{calc, steel, units};
 
 pub const PLATE: &str = "weight 2400x1200x6, then steel, stainless or alu, and a quantity if you like. \
     For a section: weight 310ub40.4 6m, or 200pfc, 100x50x3 rhs, 48.3x3.2 chs, 75x75x6 ea or 100x10 flat";
-pub const TAP: &str = "tap m12, or tap m12x1.5 for a fine thread. M3 to M36";
-pub const BOLT: &str = "bolt m12. M3 to M36";
+pub const TAP: &str = "tap m12, tap m12x1.5, tap 1/2 unc or tap 10-32. M3 to M36, #4 to 1 1/2 in";
+pub const BOLT: &str = "bolt m12 or bolt 1/2. M3 to M36, 1/4 to 1 1/2 in";
 pub const TRANSPARENCY: &str = "transparency 0 to 100";
 pub const BRIGHTNESS: &str = "brightness 0 to 100";
 pub const SIZE: &str = "size 70 to 200, where 100 is normal";

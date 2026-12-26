@@ -1,7 +1,7 @@
 ## 1.3.0
 
 - Steel sections: `310ub40.4 6m x4` gives the weight. Also UC, PFC, SHS, RHS, CHS, angle and flat, such as `100x50x3 rhs 6m`.
-- `tap m12` gives the tapping drill, and `bolt m12` the spanner and clearance hole.
+- `tap m12` gives the tapping drill, and `bolt m12` the spanner and clearance hole. Inch threads too: `tap 1/2 unc`, `tap 10-32`, `bolt 1/2`.
 - `streak gym` shows how many times in a row you did a repeating task, and its last five weeks. `streak` alone lists them all.
 - `week` is a weekly review: what you finished, what is overdue, and what is due in the next seven days.
 

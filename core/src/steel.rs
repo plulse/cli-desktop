@@ -184,8 +184,12 @@ fn thread(q: &str) -> Option<(u32, Vec<&'static str>, Option<f64>)> {
     Some((size.parse().ok()?, row, m.get(2).and_then(|p| p.as_str().parse().ok())))
 }
 
-/// "m12", or "m12x1.5" for a fine thread: the drill for tapping it. None if it isn't in the table.
+/// "m12", "m12x1.5", "1/2 unc" or "10-32": the drill for tapping it. None if it isn't in the tables.
 pub fn tap(q: &str) -> Option<String> {
+    metric_tap(q).or_else(|| Some(inch(q)?.threads.join(", ")))
+}
+
+fn metric_tap(q: &str) -> Option<String> {
     let (size, row, pitch) = thread(q)?;
     let pitch = pitch.map_or(row[0].to_string(), |p| p.to_string());
     let fine = || row[6..].iter().filter_map(|f| f.split_once('=')).find(|f| f.0 == pitch).map(|f| f.1);
@@ -193,8 +197,12 @@ pub fn tap(q: &str) -> Option<String> {
     Some(format!("M{size} x {pitch}: {drill} mm drill"))
 }
 
-/// "m12": the spanner and the clearance hole.
+/// "m12" or "1/2": the spanner and the clearance hole.
 pub fn bolt(q: &str) -> Option<String> {
+    metric_bolt(q).or_else(|| inch_bolt(q))
+}
+
+fn metric_bolt(q: &str) -> Option<String> {
     let (size, row, None) = thread(q)? else { return None };
     let (spanner, older, structural, hole) = (row[2], row[3], row[4], row[5]);
     let other = [("older", older), ("structural", structural)].into_iter().filter(|o| o.1 != "-");
@@ -208,4 +216,78 @@ pub fn bolt(q: &str) -> Option<String> {
         format!(" (structural {most} mm)")
     };
     Some(format!("M{size}: {spanner} mm spanner{other}, {hole} mm hole{site}"))
+}
+
+/// Each inch thread: size, UNC threads per inch and drill in millimetres, the same for UNF, then in inches the spanner,
+/// the spanner of a high-strength structural bolt, and the clearance hole. The numbered screws have no hexagon head.
+const INCH: &str = "#4 40 2.35 48 2.4, #6 32 2.85 40 2.95, #8 32 3.5 36 3.5, #10 24 3.9 32 4.1, \
+    1/4 20 5.1 28 5.5 7/16 - 9/32, 5/16 18 6.6 24 6.9 1/2 - 11/32, 3/8 16 8 24 8.5 9/16 - 13/32, 7/16 14 9.4 20 9.9 5/8 - 15/32, \
+    1/2 13 10.8 20 11.5 3/4 7/8 9/16, 9/16 12 12.2 18 12.9 13/16 - 5/8, 5/8 11 13.5 18 14.5 15/16 1-1/16 11/16, \
+    3/4 10 16.5 16 17.5 1-1/8 1-1/4 13/16, 7/8 9 19.5 14 20.4 1-5/16 1-7/16 15/16, 1 8 22.25 12 23.25 1-1/2 1-5/8 1-3/32, \
+    1-1/8 7 25 12 26.5 1-11/16 1-13/16 1-7/32, 1-1/4 7 28 12 29.5 1-7/8 2 1-11/32, 1-3/8 6 30.75 12 32.75 2-1/16 2-3/16 1-1/2, \
+    1-1/2 6 34 12 36 2-1/4 2-3/8 1-5/8";
+
+struct Inch {
+    size: &'static str,
+    row: Vec<&'static str>,
+    /// What to say about each of its threads that was meant.
+    threads: Vec<String>,
+}
+
+/// Both threads are meant, unless the threads per inch or the series say which. None if there is no such thread.
+fn inch(q: &str) -> Option<Inch> {
+    static SHAPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^(#|no\.? ?)?([0-9]+/[0-9]+|[0-9]+(?:[ -][0-9]+/[0-9]+)?) ?("|inch|in)?(?: ?[x-] ?([0-9]+))? ?(unc|unf)?$"#).unwrap());
+    let q = q.trim().to_lowercase();
+    let m = SHAPE.captures(&q)?;
+    let (number, unit, per_inch, series) = (m.get(1), m.get(3), m.get(4), m.get(5));
+    // A whole number says too little by itself: 10 could be M10.
+    if number.or(unit).or(per_inch).or(series).is_none() && !m[2].contains('/') {
+        return None;
+    }
+    let size = m[2].replace(' ', "-");
+    let find = |name: &str| table(INCH).find(|e| e.0 == name);
+    let screw = || find(&format!("#{size}"));
+    let (name, row) = match (number, unit) {
+        (Some(_), _) => screw()?,
+        (None, None) => screw().or_else(|| find(&size))?,
+        _ => find(&size)?,
+    };
+    let is = |typed: Option<regex::Match>, s: &str| typed.is_none_or(|t| t.as_str() == s);
+    let threads = [("unc", row[0], row[1]), ("unf", row[2], row[3])].into_iter();
+    let threads = threads.filter(|t| is(series, t.0) && is(per_inch, t.1));
+    let l: Vec<String> = threads
+        .map(|(k, n, drill)| format!("{}-{n} {}: {drill} mm drill", spaced(name), k.to_uppercase()))
+        .collect();
+    (!l.is_empty()).then_some(Inch { size: name, row, threads: l })
+}
+
+/// The spanner and the hole are the same for UNC and UNF.
+fn inch_bolt(q: &str) -> Option<String> {
+    let Inch { size, row, .. } = inch(q)?;
+    let [spanner, structural, hole] = row[4..] else { return None };
+    let site = if structural == "-" {
+        String::new()
+    } else {
+        format!(" (structural {} in)", spaced(structural))
+    };
+    let mm = rounded(inches(hole)? * 25.4, 1);
+    Some(format!(
+        "{} in: {} in spanner{site}, {} in hole ({mm} mm)",
+        spaced(size),
+        spaced(spanner),
+        spaced(hole)
+    ))
+}
+
+/// "1-1/4" in the table is shown as "1 1/4".
+fn spaced(s: &str) -> String {
+    s.replace('-', " ")
+}
+
+/// "1-3/32" as a number.
+fn inches(s: &str) -> Option<f64> {
+    let (whole, part) = s.split_once('-').unwrap_or(("0", s));
+    let (a, b) = part.split_once('/')?;
+    Some(whole.parse::<f64>().ok()? + a.parse::<f64>().ok()? / b.parse::<f64>().ok()?)
 }

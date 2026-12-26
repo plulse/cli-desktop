@@ -79,6 +79,26 @@ fn every_bolt() {
 }
 
 #[test]
+fn every_inch_thread() {
+    for b in cases("inch") {
+        let size = b["size"].as_str().unwrap();
+        let both = ["unc", "unf"].map(|k| format!("{size}-{} {}: {} mm drill", b[k], k.to_uppercase(), b[format!("{k} drill")]));
+        assert_eq!(steel::tap(&format!("{size} unc")).as_ref(), Some(&both[0]));
+        assert_eq!(steel::tap(&format!("{size}-{}", b["unf"])).as_ref(), Some(&both[1]));
+        let unit = if size.contains(['#', '/']) { "" } else { " in" };
+        assert_eq!(steel::tap(&format!("{size}{unit}")), Some(both.join(", ")));
+        let bolt = steel::bolt(&format!("{size} unc"));
+        let Some(spanner) = b["spanner"].as_str() else {
+            assert_eq!(bolt, None);
+            continue;
+        };
+        let site = b["structural spanner"].as_str().map_or(String::new(), |s| format!(" (structural {s} in)"));
+        let want = format!("{size} in: {spanner} in spanner{site}, {} in hole (", b["hole"].as_str().unwrap());
+        assert!(bolt.as_ref().unwrap().starts_with(&want), "{bolt:?}");
+    }
+}
+
+#[test]
 fn endless_numbers() {
     let long = "9".repeat(400);
     for q in [
@@ -93,4 +113,5 @@ fn endless_numbers() {
     assert_eq!(units::convert(&format!("{long}mm in")), None);
     assert_eq!(steel::tap(&format!("m12x{long}")), None);
     assert_eq!(steel::bolt(&long), None);
+    assert_eq!(steel::tap(&format!("{long}/{long}-{long} unc")), None);
 }

@@ -4,6 +4,8 @@ pub mod cmd;
 pub mod due;
 pub mod export;
 pub mod notes;
+pub mod steel;
+pub mod streak;
 pub mod sync;
 pub mod units;
 pub mod when;

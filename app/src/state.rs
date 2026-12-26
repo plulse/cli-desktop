@@ -6,6 +6,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeDelta, Tim
 use cli_core::cmd::{self, Cmd};
 use cli_core::due::{Due, Plan};
 use cli_core::notes::{self, Book, Item};
+use cli_core::streak::{Streak, Week};
 use cli_core::sync::{State as Saved, Store, Sync};
 use cli_core::when;
 use serde::Serialize;
@@ -24,11 +25,16 @@ undo                        the last change
 today, tomorrow             what is due
 remind 3pm <what>, reminders
 done, done week             what you ticked
+week                        weekly review: done, overdue, next
+streak, streak gym          how many in a row
 timer 10, timer off
 event fri 2pm <what>        for your calendar
 2400/3                      work out a sum
 25.4mm in                   convert units
 weight 2400x1200x6          plate, in mm
+310ub40.4 6m x4             steel by the metre: ub, uc, pfc
+100x50x3 rhs 6m             also shs, chs, ea, ua, flat
+tap m12, bolt m12           drill, spanner and hole
 open <program, folder or site>, web <search>
 alias <word> = <program>, unalias <word>
 routine <word> = <command>, <command>
@@ -406,13 +412,18 @@ impl State {
                     "month" => (today.with_day(1).unwrap_or(today), today),
                     _ => (today, today),
                 };
-                let all = self.book.done(from, to, |at| local(at).date());
+                let all = notes::done(&self.book.items, from, to, |at| local(at).date());
                 if all.is_empty() {
                     let this = if which == "week" || which == "month" { "this " } else { "" };
                     return say(format!("Nothing ticked {this}{which}."));
                 }
                 let day = |(d, l): (&NaiveDate, &Vec<&str>)| format!("{}\n[x] {}", d.format("%a %-d %b").to_string().to_lowercase(), l.join("\n[x] "));
                 say(all.iter().map(day).collect::<Vec<_>>().join("\n"))
+            }
+            Cmd::Streak(s) => self.streak(&s),
+            Cmd::Week => {
+                let t = here();
+                say(Week::of(&self.book.items, t, |at| local(at).date()).text(t))
             }
             Cmd::Agenda { tomorrow } => self.agenda(tomorrow),
             Cmd::Event(s) => {
@@ -611,6 +622,38 @@ impl State {
             format!("[ ] {}  {when}", i.text)
         };
         say(format!("{word}\n{}", l.iter().map(line).collect::<Vec<_>>().join("\n")))
+    }
+
+    /// One repeating task with its last weeks, or a line for each if there are several.
+    fn streak(&self, words: &str) -> Reply {
+        let today = here().date();
+        let open: Vec<&Item> = notes::live(&self.book.items, false).into_iter().filter(|i| !i.done).collect();
+        let mut named: Vec<&Item> = open.iter().copied().filter(|i| notes::matches(&i.text, words)).collect();
+        let whole = |i: &Item| i.text.to_lowercase() == words.to_lowercase();
+        if named.iter().any(|i| whole(i)) {
+            named.retain(|i| whole(i));
+        }
+        let of = |i: &&Item| Some((i.text.clone(), i.repeat()?.words(), Streak::of(i, today, |at| local(at).date())?));
+        let l: Vec<(String, String, Streak)> = named.iter().filter_map(of).collect();
+        match (&l[..], named.first()) {
+            ([], Some(i)) if !words.is_empty() => warn(format!("{} doesn't repeat, so it has no streak.", i.text)),
+            ([], _) if words.is_empty() || open.iter().all(|i| i.repeat().is_none()) => say("No task repeats yet. Type task <what> every mon wed fri."),
+            ([], _) => warn(format!("No repeating task has {words}.")),
+            ([(text, every, s)], _) => {
+                let mut lines = vec![format!("{text}, {every}"), s.words()];
+                if s.best > 0 {
+                    lines.push("        m t w t f s s".into());
+                    lines.extend(
+                        s.weeks(today)
+                            .iter()
+                            .map(|(d, w)| format!("{:>6}  {w}", d.format("%-d %b").to_string().to_lowercase())),
+                    );
+                    lines.push("x done, - missed, o still to do".into());
+                }
+                say(lines.join("\n"))
+            }
+            (l, _) => say(l.iter().map(|(text, _, s)| format!("{text}: {}", s.short())).collect::<Vec<_>>().join("\n")),
+        }
     }
 
     fn steps(&self, w: &str) -> String {
@@ -909,7 +952,7 @@ mod tests {
             ("note del 0", "There is no note 0."),
             ("note del 1", "deleted: check welds"),
             ("undo", "undone: deleted note"),
-            ("weight", "Use: weight 2400x1200x6, then steel, stainless or alu, and a quantity if you like"),
+            ("tap", "Use: tap m12, or tap m12x1.5 for a fine thread. M3 to M36"),
             ("torch", "torch only works on the phone."),
             ("sync", "No notes file is chosen. Type options."),
         ] {
@@ -940,6 +983,62 @@ mod tests {
         assert_eq!(d.0.run("today").text, "Nothing on today.");
         assert!(!d.0.change("due", &sweep, "nonsense").0);
         assert!(d.0.change("due", &sweep, "none").0 && !d.0.view().tasks.iter().any(|t| t.repeats));
+    }
+
+    /// Ticked every day but one, up to yesterday.
+    fn gym(d: &mut Desk) {
+        let t = here();
+        let start = (t - TimeDelta::days(9)).date();
+        let p = Plan {
+            text: "gym".into(),
+            due: Some(Due::day(start)),
+            repeat: Some(cli_core::due::Repeat::Days(1)),
+        };
+        d.0.edit_book(|b, now| b.add_task(&p, now));
+        let id = d.0.book.items.last().unwrap().id.clone();
+        for n in [9, 8, 7, 6, 4, 3, 2, 1] {
+            assert!(d.0.edit_book(|b, now| b.tick(&id, now, t - TimeDelta::days(n))));
+        }
+    }
+
+    #[test]
+    fn streaks() {
+        let mut d = desk("streak");
+        assert_eq!(d.0.run("streak").text, "No task repeats yet. Type task <what> every mon wed fri.");
+        gym(&mut d);
+        d.0.run("task order plate");
+        let s = d.0.run("streak gym").text;
+        assert!(s.starts_with("gym, every day\n4 in a row, best 4\n        m t w t f s s\n"), "{s}");
+        assert_eq!(s.lines().count(), 9);
+        let marks = |c| s.lines().skip(3).take(5).map(|l| l[8..].matches(c).count()).sum::<usize>();
+        assert_eq!((marks('x'), marks('-'), marks('o')), (8, 1, 1), "{s}");
+        assert_eq!(d.0.run("streak").text, s, "the only one");
+        assert_eq!(d.0.run("streak plate").text, "order plate doesn't repeat, so it has no streak.");
+        assert_eq!(d.0.run("streak swim").text, "No repeating task has swim.");
+        d.0.run("task gym bag wash every week");
+        assert_eq!(d.0.run("streak").text, "gym: 4 in a row\ngym bag wash: not ticked yet");
+        assert_eq!(d.0.run("streak bag").text, "gym bag wash, every week\nnot ticked yet");
+        assert!(d.0.run("streak Gym").text.starts_with("gym, every day"), "the whole name wins");
+    }
+
+    #[test]
+    fn weekly_review() {
+        let mut d = desk("week");
+        assert_eq!(
+            d.0.run("week").text,
+            "done in the last 7 days\nnothing\n\noverdue\nnothing\n\ndue in the next 7 days\nnothing"
+        );
+        gym(&mut d);
+        d.0.run("task toolbox talk tomorrow 7am");
+        d.0.run("task order plate");
+        let plate = d.0.book.items.last().unwrap().id.clone();
+        d.0.change("tick", &plate, "");
+        d.0.change("clear", "", "");
+        assert_eq!(
+            d.0.run("week").text,
+            "done in the last 7 days\n[x] gym, 5 times\n[x] order plate\n\noverdue\n[ ] gym, yesterday\n\n\
+             due in the next 7 days\n[ ] toolbox talk, tomorrow 07:00"
+        );
     }
 
     #[test]

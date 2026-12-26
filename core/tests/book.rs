@@ -187,16 +187,16 @@ fn what_was_done() {
         b.tick(i, 2, noon());
     }
     b.tick(&ids[1], 3, noon());
-    let done = |b: &Book| b.done(today, today, day).get(&today).map(|l| l.join(" ")).unwrap_or_default();
-    assert_eq!(done(&b), "a c", "unticked again");
+    let done_on = |b: &Book| done(&b.items, today, today, day).get(&today).map(|l| l.join(" ")).unwrap_or_default();
+    assert_eq!(done_on(&b), "a c", "unticked again");
     b.clear_ticked(4, day);
-    assert_eq!(done(&b), "a c", "cleared away");
+    assert_eq!(done_on(&b), "a c", "cleared away");
     assert_eq!(words(&b, false), ["b", "d"]);
     b.undo(5);
     b.delete(&ids[0], 6);
-    assert_eq!(done(&b), "c", "deleted");
-    assert!(b.done(today.succ_opt().unwrap(), today.succ_opt().unwrap(), day).is_empty());
+    assert_eq!(done_on(&b), "c", "deleted");
+    assert!(done(&b.items, today.succ_opt().unwrap(), today.succ_opt().unwrap(), day).is_empty());
     // Ticked by something that doesn't write it down.
     b.items.iter_mut().for_each(|i| i.extra.clear());
-    assert_eq!(done(&b), "c");
+    assert_eq!(done_on(&b), "c");
 }

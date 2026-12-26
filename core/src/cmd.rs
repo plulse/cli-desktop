@@ -1,7 +1,10 @@
 //! Reads what was typed. The words and their answers are the launcher's.
-use crate::{calc, units};
+use crate::{calc, steel, units};
 
-pub const PLATE: &str = "weight 2400x1200x6, then steel, stainless or alu, and a quantity if you like";
+pub const PLATE: &str = "weight 2400x1200x6, then steel, stainless or alu, and a quantity if you like. \
+    For a section: weight 310ub40.4 6m, or 200pfc, 100x50x3 rhs, 48.3x3.2 chs, 75x75x6 ea or 100x10 flat";
+pub const TAP: &str = "tap m12, or tap m12x1.5 for a fine thread. M3 to M36";
+pub const BOLT: &str = "bolt m12. M3 to M36";
 pub const TRANSPARENCY: &str = "transparency 0 to 100";
 pub const BRIGHTNESS: &str = "brightness 0 to 100";
 pub const SIZE: &str = "size 70 to 200, where 100 is normal";
@@ -47,6 +50,10 @@ pub enum Cmd {
     Reminders,
     /// What was ticked, for one of DONE.
     Done(&'static str),
+    /// How often a repeating task was done in a row. Empty for all of them.
+    Streak(String),
+    /// The weekly review.
+    Week,
     /// What is due today, or tomorrow.
     Agenda {
         tomorrow: bool,
@@ -94,6 +101,10 @@ pub fn parse(raw: &str) -> Cmd {
         ("note", true) => return Cmd::Usage("note <text>, or notes to see them"),
         ("task", true) => return Cmd::Usage("task <text>, or tasks to see them"),
         ("weight", true) => return Cmd::Usage(PLATE),
+        ("tap", true) => return Cmd::Usage(TAP),
+        ("bolt", true) => return Cmd::Usage(BOLT),
+        ("streak", _) => return Cmd::Streak(rest.into()),
+        ("week", true) => return Cmd::Week,
         ("transparency", true) => return Cmd::Usage(TRANSPARENCY),
         ("brightness", true) => return Cmd::Usage(BRIGHTNESS),
         ("size", true) => return Cmd::Usage(SIZE),
@@ -174,7 +185,12 @@ pub fn parse(raw: &str) -> Cmd {
             };
         }
         ("task", false) => return Cmd::Task(rest.into()),
-        ("weight", false) => return units::plate(rest).map_or(Cmd::Usage(PLATE), Cmd::Say),
+        ("weight", false) => {
+            let answer = units::plate(rest).or_else(|| steel::weigh(rest));
+            return answer.map_or(Cmd::Usage(PLATE), Cmd::Say);
+        }
+        ("tap", false) => return steel::tap(rest).map_or(Cmd::Usage(TAP), Cmd::Say),
+        ("bolt", false) => return steel::bolt(rest).map_or(Cmd::Usage(BOLT), Cmd::Say),
         ("transparency", false) => {
             return percent(rest)
                 .filter(|n| *n <= 100)
@@ -202,7 +218,7 @@ pub fn parse(raw: &str) -> Cmd {
         ("find", false) => return Cmd::Find(rest.into()),
         _ => {}
     }
-    if let Some(a) = units::convert(q) {
+    if let Some(a) = units::convert(q).or_else(|| steel::weigh(q)) {
         return Cmd::Say(a);
     }
     if calc::looks_like_sum(q) {
@@ -289,6 +305,21 @@ mod tests {
         assert_eq!(parse("2400/3"), Cmd::Sum(Some("800".into())));
         assert_eq!(parse("2+"), Cmd::Sum(None));
         assert_eq!(parse("25.4mm in"), Cmd::Say("1 in".into()));
+        let beam = Cmd::Say("242.4 kg (310UB40.4, 40.4 kg/m)".into());
+        assert_eq!(parse("310ub40.4 6m"), beam);
+        assert_eq!(parse("Weight 310UB40.4 6m"), beam);
+        assert_eq!(parse("weight 310ub40.4 cheese"), Cmd::Usage(PLATE));
+        assert_eq!(parse("Tap M12"), Cmd::Say("M12 x 1.75: 10.2 mm drill".into()));
+        for bad in ["tap", "tap m13", "Tap water"] {
+            assert_eq!(parse(bad), Cmd::Usage(TAP), "{bad}");
+        }
+        assert_eq!(parse("bolt"), Cmd::Usage(BOLT));
+        assert_eq!(parse("bolt m11"), Cmd::Usage(BOLT));
+        assert_eq!(parse("2400x1200x6"), Cmd::Find("2400x1200x6".into()));
+        assert_eq!(parse("streak"), Cmd::Streak("".into()));
+        assert_eq!(parse("Streak Gym"), Cmd::Streak("Gym".into()));
+        assert_eq!(parse("week"), Cmd::Week);
+        assert_eq!(parse("week off"), Cmd::Find("week off".into()));
         assert_eq!(parse("transparency 60%"), Cmd::Transparency(60));
         assert_eq!(parse("transparency 101"), Cmd::Usage(TRANSPARENCY));
         assert_eq!(parse("Brightness 60%"), Cmd::Brightness(60));

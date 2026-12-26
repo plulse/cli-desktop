@@ -22,7 +22,9 @@ On KDE, open it over any program with a shortcut of your own: System Settings > 
 
 Type `help` for every command. A task can be due or repeat: `task order plate fri 2pm`, `task bins out every mon 7am`, `task gym every mon wed fri`. A tag such as `#work` anywhere in the text groups notes and tasks. On a picked row: space ticks, `d` sets when it is due, `e` edits, `p` pins, ctrl+up and ctrl+down move it, and delete removes it. While editing, shift+enter starts a new line. ctrl+z undoes the last change.
 
-`remind 3pm <what>` adds a task with a time, so the phone gets it too. `done week` lists what you ticked.
+`remind 3pm <what>` adds a task with a time, so the phone gets it too. `done week` lists what you ticked, `week` is a weekly review, and `streak gym` shows how many times in a row you did a repeating task.
+
+`310ub40.4 6m x4` or `100x50x3 rhs 6m` gives the weight of steel, `tap m12` the tapping drill, and `bolt m12` the spanner and clearance hole.
 
 Notifications for tasks and the timer need the program to be running, so turn on "start with the computer" in the options (ctrl+,).
 
@@ -30,10 +32,11 @@ Notifications for tasks and the timer need the program to be running, so turn on
 
 ## Work on it
 
-- `core/`: notes, commands and the shared file, with no window. `notes.rs` joins copies, `sync.rs` reads and writes the file, `cmd.rs` reads what is typed, `calc.rs` and `units.rs` work out answers.
+- `core/`: notes, commands and the shared file, with no window. `notes.rs` joins copies, `sync.rs` reads and writes the file, `cmd.rs` reads what is typed, `calc.rs`, `units.rs` and `steel.rs` work out answers, and `streak.rs` has streaks and the weekly review.
 - `app/`: the windows, tray icon and settings. `state.rs` is what they show and do, `open.rs` finds and opens programs, `notice.rs` shows notifications, `selected.rs` reads the text selected in another program, `layer.rs` puts the quick prompt above everything on Wayland.
 - `ui/`: the pages the windows show, in plain HTML, CSS and JavaScript.
 - `notes-format/`: the file's rules and test cases, copied from the launcher.
+- `answers/`: what all three apps must answer for sums, units, steel and bolts, and where the numbers come from, copied from the launcher too.
 
 Tests: `cargo test`, and `app/tests/windows.ps1` uses the real program on Windows, `app/tests/install.ps1` installs, updates and removes it, and `packaging/arch-check.sh` installs the Arch package. They use made-up files only. Set `CLI_DESKTOP_DIR` to try it without touching your own notes.
 

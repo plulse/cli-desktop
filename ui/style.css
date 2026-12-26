@@ -76,7 +76,8 @@ input, textarea { user-select: text; caret-color: var(--fg); width: 100%; }
 
 #quick { background: rgb(0 0 0 / max(.85, var(--solid, 1))); border: 1px solid var(--fg); padding: .7rem .5rem; }
 #quick .prompt { border: 0; margin: 0; padding: 0 .5rem; font-size: 1.1rem; }
-#quick .answer { padding: .2rem .5rem; margin-top: .4rem; background: var(--dark); color: var(--hi); overflow-wrap: anywhere; white-space: pre-wrap; }
+#quick .answer { padding: .2rem .5rem; margin-top: .4rem; background: var(--dark); color: var(--hi); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 440px; overflow-y: auto; }
+#quick .answer::-webkit-scrollbar-thumb { background: var(--dim); }
 #quick .answer.warn { background: none; color: var(--warn); }
 #quick .hint { white-space: pre-wrap; font-size: .85rem; padding: .3rem .5rem 0; color: var(--dim); }
 

@@ -1,7 +1,8 @@
 //! The cases in notes-format/ that every app sharing the file has to pass.
-use chrono::NaiveDateTime;
+use chrono::{NaiveDate, NaiveDateTime};
 use cli_core::due::{Due, Repeat};
 use cli_core::notes::*;
+use cli_core::streak::{Streak, Week};
 use serde_json::{json, Value};
 
 fn cases(f: &str) -> Vec<Value> {
@@ -100,5 +101,46 @@ fn clearing() {
         let mut b = Book::new(vec![full(&c["before"], 1)]);
         assert!(b.clear_ticked(5, day), "{}", c["name"]);
         assert_eq!(b.items[0], full(&c["after"], 5), "{}", c["name"]);
+    }
+}
+
+fn no_day(_: i64) -> NaiveDate {
+    panic!("the days are all written down")
+}
+
+#[test]
+fn streaks() {
+    for c in cases("streaks.json") {
+        let mut o = json!({"id": "a", "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false});
+        o.as_object_mut().unwrap().extend(c["task"].as_object().unwrap().clone());
+        let today = Due::read(c["today"].as_str().unwrap()).unwrap().at.date();
+        let s = Streak::of(&items(&json!([o]))[0], today, no_day).unwrap();
+        assert_eq!(json!(s.words()), c["words"], "{}", c["name"]);
+        let weeks: Vec<String> = s.weeks(today).into_iter().map(|w| w.1).collect();
+        assert_eq!(json!(weeks), c["weeks"], "{}", c["name"]);
+    }
+}
+
+#[test]
+fn streaks_of_far_away_dates() {
+    let today = Due::read("2027-02-05").unwrap().at.date();
+    for due in ["2027-02-05", "2027-06-01", "2020-01-01", "0000-01-01", "9999-12-31"] {
+        for repeat in ["1 day", "999 week", "weekday", "mon wed", "1 month 31", "999 month 1"] {
+            let i = json!([{"id": "a", "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false,
+                "due": due, "repeat": repeat, "finished": ["2027-02-05"]}]);
+            assert_eq!(Streak::of(&items(&i)[0], today, no_day).unwrap().now, 1, "{due} {repeat}");
+        }
+    }
+}
+
+#[test]
+fn weekly_review() {
+    for c in cases("week.json") {
+        let l = items(&c["items"]);
+        let w = Week::of(&l, at(&c["now"]), no_day);
+        let texts = |l: &[(Due, &Item)]| json!(l.iter().map(|i| i.1.text.as_str()).collect::<Vec<_>>());
+        assert_eq!(json!(w.done.iter().map(Week::said).collect::<Vec<_>>()), c["done"], "{}", c["name"]);
+        assert_eq!(texts(&w.overdue), c["overdue"], "{}", c["name"]);
+        assert_eq!(texts(&w.next), c["next"], "{}", c["name"]);
     }
 }

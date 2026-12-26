@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 
 /// Deletions are remembered for this long, in milliseconds.
 pub const YEAR: i64 = 366 * 24 * 60 * 60 * 1000;
+/// How many of the days it was ticked are written down for a task.
+pub const MOST: usize = 100;
 const KNOWN: [&str; 7] = ["id", "kind", "text", "done", "made", "changed", "deleted"];
 static OURS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*\{\s*"app"\s*:\s*"cli-notes""#).unwrap());
 
@@ -100,7 +102,6 @@ impl Item {
         }
     }
     fn set_finished(&mut self, l: &[NaiveDate]) {
-        const MOST: usize = 100;
         let l: Vec<Value> = l[l.len().saturating_sub(MOST)..].iter().map(|d| d.to_string().into()).collect();
         self.set("finished", (!l.is_empty()).then(|| l.into()));
     }
@@ -191,6 +192,18 @@ pub fn live(l: &[Item], note: bool) -> Vec<&Item> {
     v
 }
 
+/// What was ticked on each day, from the first to the last. `day_of` is the day here at some time.
+pub fn done(l: &[Item], from: NaiveDate, to: NaiveDate, day_of: impl Fn(i64) -> NaiveDate) -> BTreeMap<NaiveDate, Vec<&str>> {
+    let mut all: BTreeMap<NaiveDate, Vec<&str>> = BTreeMap::new();
+    for i in l {
+        let Some(words) = i.words() else { continue };
+        for d in i.days(&day_of).into_iter().collect::<BTreeSet<_>>().range(from..=to) {
+            all.entry(*d).or_default().push(words);
+        }
+    }
+    all
+}
+
 /// The new places that move the item at `from` to `to`, in a list as it is shown. Only that one changes unless its new
 /// neighbours leave no number free, because a change here can beat an edit of the same item elsewhere.
 pub fn moved(l: &[&Item], from: usize, to: usize) -> HashMap<String, i64> {
@@ -233,6 +246,16 @@ pub fn tags(s: &str) -> BTreeSet<String> {
         .filter(|w| w.chars().any(char::is_alphabetic))
         .map(|w| format!("#{}", w.to_lowercase()))
         .collect()
+}
+
+/// Whether every word of a search is somewhere in some text. A whole tag, such as #work, finds only itself.
+pub fn matches(s: &str, search: &str) -> bool {
+    let (t, own) = (s.to_lowercase(), tags(s));
+    let whole = |w: &str| tags(w).first().is_some_and(|t| t == w);
+    search
+        .to_lowercase()
+        .split_whitespace()
+        .all(|w| if whole(w) { own.contains(w) } else { t.contains(w) })
 }
 
 fn quote(s: &str, out: &mut String) {
@@ -520,18 +543,6 @@ impl Book {
             i.set("was", Some(was.into()));
             i.set_finished(&days);
         })
-    }
-
-    /// What was ticked on each day, from the first to the last.
-    pub fn done(&self, from: NaiveDate, to: NaiveDate, day_of: impl Fn(i64) -> NaiveDate) -> BTreeMap<NaiveDate, Vec<&str>> {
-        let mut all: BTreeMap<NaiveDate, Vec<&str>> = BTreeMap::new();
-        for i in &self.items {
-            let Some(words) = i.words() else { continue };
-            for d in i.days(&day_of).into_iter().collect::<BTreeSet<_>>().range(from..=to) {
-                all.entry(*d).or_default().push(words);
-            }
-        }
-        all
     }
 
     pub fn can_undo(&self) -> Option<&str> {

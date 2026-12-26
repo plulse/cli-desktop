@@ -1,6 +1,6 @@
 //! When a task is due, and how often it comes round. notes-format/README.md has the rules, under Repeating.
 use crate::when;
-use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use regex::Regex;
 use std::fmt;
 use std::sync::LazyLock;
@@ -152,14 +152,16 @@ impl Repeat {
         }
     }
 
-    fn step(&self, t: NaiveDateTime, k: u32) -> Option<NaiveDateTime> {
-        let days = |n: u32| t.checked_add_days(chrono::Days::new(u64::from(k) * u64::from(n)));
+    fn step(&self, t: NaiveDateTime, k: i64) -> Option<NaiveDateTime> {
+        let days = |n: u32| t.checked_add_signed(TimeDelta::try_days(k.checked_mul(n.into())?)?);
         match *self {
             Repeat::Days(n) => days(n),
             Weeks(n) => days(n * 7),
             Weekday | Chosen(_) => days(1),
             Months(n, day) => {
-                let first = t.with_day(1)?.checked_add_months(chrono::Months::new(k.checked_mul(n)?))?;
+                let by = chrono::Months::new(k.unsigned_abs().checked_mul(n.into())?.try_into().ok()?);
+                let first = t.with_day(1)?;
+                let first = if k < 0 { first.checked_sub_months(by) } else { first.checked_add_months(by) }?;
                 (1..=day).rev().find_map(|d| first.with_day(d))
             }
         }
@@ -184,6 +186,28 @@ impl Repeat {
             .map_while(|k| self.step(from.at, k))
             .map(|at| Due { at, ..from })
             .find(|d| d.at > after && !d.late(now) && self.fits(d.at))
+    }
+
+    /// The days it falls on, counted from `day` both ways: the last one up to `from`, and every one after that until the
+    /// second after `to`.
+    pub fn around(&self, day: NaiveDate, from: NaiveDate, to: NaiveDate) -> Vec<NaiveDate> {
+        let on = |k| self.step(day.and_time(NaiveTime::MIN), k);
+        let mut l = vec![];
+        for d in (1..).map_while(|k: i64| on(-k)).filter(|t| self.fits(*t)).map(|t| t.date()) {
+            l.push(d);
+            if d <= from {
+                break;
+            }
+        }
+        l.reverse();
+        for d in (0..).map_while(on).filter(|t| self.fits(*t)).map(|t| t.date()) {
+            l.push(d);
+            if l.len() > 1 && l[l.len() - 2] > to {
+                break;
+            }
+        }
+        let start = l.iter().rposition(|d| *d <= from).unwrap_or(0);
+        l.split_off(start)
     }
 
     fn of(n: u32, unit: &str, d: Due, now: NaiveDateTime) -> Option<Plan> {

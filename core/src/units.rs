@@ -65,20 +65,34 @@ pub fn convert(q: &str) -> Option<String> {
         return Some(format!("{} and {} don't measure the same thing", &m[2], &m[3]));
     }
     let n: f64 = m[1].parse().ok()?;
-    Some(format!("{} {}", tidy((n * from.2 + from.3 - to.3) / to.2), to.0))
+    let v = (n * from.2 + from.3 - to.3) / to.2;
+    v.is_finite().then(|| format!("{} {}", tidy(v), to.0))
 }
 
 /// Five significant figures, but never fewer than the whole number.
 pub fn tidy(v: f64) -> String {
+    rounded(v, (5 - before(v)).clamp(0, 8) as usize)
+}
+
+/// That many significant figures, also where that rounds the whole number, so 1234 to three is 1230.
+pub fn figures(v: f64, n: i64) -> String {
+    let more = before(v) - n;
+    if more <= 0 {
+        return rounded(v, -more as usize);
+    }
+    rounded(v / 10f64.powi(more as i32), 0) + &"0".repeat(more as usize)
+}
+
+/// How many digits come before the point. Less than none counts the zeros after it.
+fn before(v: f64) -> i64 {
     let exact = format!("{:.1080}", v.abs());
     let (whole, part) = exact.split_once('.').unwrap();
-    let before = if whole != "0" {
+    if whole != "0" {
         whole.len() as i64
     } else {
         // Nothing before the point: count the zeros after it. Nought itself has one digit.
         part.find(|c| c != '0').map_or(1, |z| -(z as i64))
-    };
-    rounded(v, (5 - before).clamp(0, 8) as usize)
+    }
 }
 
 /// "2400x1200x6" in millimetres, then a metal or a quantity if wanted. None if it can't be read.
@@ -135,6 +149,13 @@ mod tests {
         }
         for q in ["2 factory", "2400/3", "3 my files"] {
             assert_eq!(convert(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn significant_figures() {
+        for (v, want) in [(1234.0, "1230"), (999.5, "1000"), (13.349, "13.3"), (0.012345, "0.0123"), (7.0, "7")] {
+            assert_eq!(figures(v, 3), want, "{v}");
         }
     }
 

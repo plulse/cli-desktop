@@ -22,7 +22,7 @@ CLI Launcher, CLI Desktop and CLI Keyboard carry this part word for word. Change
 ## Only here
 
 - **Never lose a note.** Save this computer's own copy first, and never change or delete a conflict copy.
-- **`notes-format/` is a copy.** Follow it exactly, and name the launcher commit it came from in `SOURCE.md`. `packaging/format-check.sh` fails if it differs from that commit, and warns if the launcher has changed since. Don't change or release the launcher from here.
+- **`notes-format/` and `answers/` are copies.** Follow them exactly, and name the launcher commit they came from in their `SOURCE.md`. `packaging/format-check.sh` fails if they differ from that commit, and warns if the launcher has changed since. Don't change or release the launcher from here.
 - **Commands** use the same words and answers as the launcher.
 - **Internet** is only for updates. Notes go nowhere except the chosen file.
 - **Two signing keys:** one for the Windows updater and one for pacman.

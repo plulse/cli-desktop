@@ -264,10 +264,13 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
-    // WebKit's faster way of drawing shows a blank window on some Nvidia drivers, and text doesn't need it.
+    // Some Nvidia drivers show a blank window when WebKit shares pictures through the graphics card, so it uses
+    // ordinary memory. Turning its newer way of drawing off altogether is no use: WebKit 2.54 then leaves out every
+    // part of a see-through window but the last to change.
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    {
+        std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
     }
 
     let mut b = tauri::Builder::default()

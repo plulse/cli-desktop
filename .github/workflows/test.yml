@@ -40,7 +40,7 @@ jobs:
     container: archlinux:latest
     timeout-minutes: 40
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk-layer-shell namcap desktop-file-utils
+      - run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk-layer-shell namcap desktop-file-utils sway swaybg grim wtype python-pillow
       - uses: actions/checkout@v4
       - run: desktop-file-validate packaging/cli-desktop.desktop
       - run: |
@@ -50,6 +50,7 @@ jobs:
           su builder -c packaging/arch-source.sh
           namcap dist/*.pkg.tar.zst || true
           packaging/arch-check.sh /tmp/throwaway.asc
+          timeout 90 dbus-run-session app/tests/arch.sh 2>/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: arch-package

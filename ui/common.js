@@ -20,6 +20,7 @@ const mark = t => (t.done ? '[x]' : '[ ]')
 function look(settings) {
   document.documentElement.style.fontSize = settings.size * 0.16 + 'px'
   document.documentElement.style.setProperty('--solid', 1 - settings.transparency / 100)
+  document.documentElement.style.setProperty('--shade', 1 - settings.brightness / 100)
 }
 
 /** What was typed before, with the up and down keys. */

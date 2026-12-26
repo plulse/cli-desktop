@@ -36,7 +36,7 @@ async function background() {
   const on = kind !== 'black'
   $('back').hidden = !on
   $('back').className = kind
-  $('main').className = on ? 'over' : ''
+  $('main').className = on ? 'over' + (view.settings.brightness > 40 ? ' bright' : '') : ''
   if (on && shown !== picture) {
     shown = picture
     $('back').firstElementChild.src = await call('background') ?? ''
@@ -327,6 +327,7 @@ async function options(on) {
     section(`text size: ${s.size}%`, line(command('smaller', `size ${Math.max(70, s.size - 10)}`), command('larger', `size ${Math.min(200, s.size + 10)}`))),
     section(`transparency: ${s.transparency}%`, line(command('less', `transparency ${Math.max(0, s.transparency - 10)}`), command('more', `transparency ${Math.min(100, s.transparency + 10)}`))),
     section(`background: ${s.background}`, line(...['black', 'green', 'colour'].filter(b => b !== s.background).map(b => command(b, `background ${b}`)), command(s.picture ? 'another picture' : 'choose a picture', 'background image'))),
+    ...(s.background === 'black' ? [] : [section(`picture brightness: ${s.brightness}%`, line(command('darker', `brightness ${Math.max(10, s.brightness - 10)}`), command('lighter', `brightness ${Math.min(100, s.brightness + 10)}`)))]),
     section(`panel: ${s.panel.on ? 'on' : 'off'}`, say('Your tasks at the edge of the screen.'), line(command(s.panel.on ? 'turn off' : 'turn on', 'panel'),
       ...(s.panel.on ? [command(s.panel.left ? 'right side' : 'left side', `panel ${s.panel.left ? 'right' : 'left'}`), command(s.panel.back ? 'over other windows' : 'under other windows', `panel ${s.panel.back ? 'front' : 'back'}`)] : []))),
     section(`say when a task is due: ${s.due_alerts ? 'on' : 'off'}`, say('For tasks with a time. Your phone has its own setting.'), line(button(s.due_alerts ? 'turn off' : 'turn on', () => call('alerts', { on: !s.due_alerts })))),

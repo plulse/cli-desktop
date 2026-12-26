@@ -1,3 +1,7 @@
+## 1.2.0
+
+- The background picture can be darker or brighter: `brightness 60`, or darker and lighter in the options.
+
 ## 1.1.0
 
 - Tasks can be due, and can repeat: `task bins out every mon 7am`, or on chosen days: `every mon wed fri`. Repeating tasks can be ticked here too.

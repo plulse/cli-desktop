@@ -40,6 +40,7 @@ box clock off               on, off, left, right, up, down
 panel                       tasks at the edge of the screen
 panel left, right, front, back
 background black, green, colour or image
+brightness 60               of the picture
 size 120                    text size
 transparency 20             see the desktop behind
 sync                        check the notes file now
@@ -310,6 +311,15 @@ impl State {
             Cmd::Transparency(n) => {
                 self.settings.transparency = n;
                 self.save_settings(format!("{n}% see-through"))
+            }
+            Cmd::Brightness(n) => {
+                self.settings.brightness = n;
+                let when = if self.settings.background == "black" {
+                    ", once you have a picture background"
+                } else {
+                    ""
+                };
+                self.save_settings(format!("picture brightness {n}%{when}"))
             }
             Cmd::Size(n) => {
                 self.settings.size = n;
@@ -1019,6 +1029,8 @@ mod tests {
         }
         assert!(d.0.run("event 12 jan 2pm-4pm site meeting").text.contains("14:00 to 16:00: site meeting"));
         assert_eq!(d.0.run("background green").acts, [Act::Picture("green".into())]);
+        assert!(d.0.run("brightness 70").text.ends_with("once you have a picture background"));
+        assert_eq!(d.0.settings.brightness, 70);
         d.0.run("note firefox is slow");
         assert_eq!(d.0.run("firefox").show, Some("find"), "notes come before programs");
         assert_eq!(State::open(&d.1).unwrap().settings, d.0.settings);

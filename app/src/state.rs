@@ -1,14 +1,15 @@
 //! Everything the windows show, and what each command does. No windows in here.
 use crate::notice::{Kind, Notice};
 use crate::open::{self, Program, Target};
-use crate::settings::{Reminder, Settings};
-use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone, Timelike};
+use crate::settings::Settings;
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 use cli_core::cmd::{self, Cmd};
 use cli_core::due::{Due, Plan};
 use cli_core::notes::{self, Book, Item};
 use cli_core::sync::{State as Saved, Store, Sync};
 use cli_core::when;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,11 +17,13 @@ pub const HELP: &str = "\
 task <text>, tasks
 task <text> fri 2pm         with when it is due
 task <text> every fri 2pm   to repeat it
+task <text> every mon wed   on chosen days
 note <text>, notes, note del 1
 <words>, #tag               look for them
 undo                        the last change
 today, tomorrow             what is due
-remind 3pm <what>, reminders, remind del 1
+remind 3pm <what>, reminders
+done, done week             what you ticked
 timer 10, timer off
 event fri 2pm <what>        for your calendar
 2400/3                      work out a sum
@@ -134,6 +137,9 @@ fn millis(t: NaiveDateTime) -> i64 {
     let at = |t| Local.from_local_datetime(&t).earliest();
     at(t).or_else(|| at(t + TimeDelta::hours(1))).map_or(0, |t| t.timestamp_millis())
 }
+fn minute(t: NaiveDateTime) -> NaiveDateTime {
+    t.with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(t)
+}
 fn stamp(t: NaiveDateTime) -> String {
     t.format("%a %H:%M").to_string().to_lowercase()
 }
@@ -238,7 +244,7 @@ impl State {
             file: self.settings.file.as_ref().map(|p| p.display().to_string()),
             tags: {
                 let l = self.book.items.iter().filter(|i| !i.gone && !i.done);
-                let l: std::collections::BTreeSet<String> = l.flat_map(|i| notes::tags(&i.text)).collect();
+                let l: BTreeSet<String> = l.flat_map(|i| notes::tags(&i.text)).collect();
                 l.into_iter().collect()
             },
             update: self.update.clone(),
@@ -340,33 +346,63 @@ impl State {
             }
             Cmd::Remind(s) => match when::read_time(&s, here()) {
                 Some((at, what)) if !what.trim().is_empty() => {
+                    // On a whole minute, and never early.
+                    let whole = minute(at);
+                    let at = if whole < at { whole + TimeDelta::minutes(1) } else { whole };
                     let text = format!("{}: {what}", stamp(at));
-                    self.settings.reminders.push(Reminder { at: millis(at), what });
-                    self.settings.reminders.sort_by_key(|r| r.at);
-                    Reply {
-                        done: true,
-                        ..self.save_settings(text)
+                    let p = Plan {
+                        text: what,
+                        due: Some(Due { at, timed: true }),
+                        repeat: None,
+                    };
+                    self.edit_book(|b, now| b.add_task(&p, now));
+                    if self.settings.due_alerts {
+                        done(text)
+                    } else {
+                        warn(format!(
+                            "{text}\nIt won't ring, because notifications for tasks are off. Turn them on in the options."
+                        ))
                     }
                 }
                 _ => warn(format!("Use: {}", cmd::REMIND)),
             },
             Cmd::Reminders => {
-                let l: Vec<String> = (1..)
-                    .zip(&self.settings.reminders)
-                    .map(|(n, r)| format!("{n}. {} {}", stamp(local(r.at)), r.what))
-                    .collect();
+                let t = here();
+                let l = notes::live(&self.book.items, false).into_iter().filter(|i| !i.done);
+                let mut l: Vec<(Due, &Item)> = l.filter_map(|i| Some((i.due().filter(|d| d.timed)?, i))).collect();
+                l.sort_by_key(|(d, _)| d.at);
+                let line = |(d, i): &(Due, &Item)| {
+                    let far = d.at.date() > t.date() + TimeDelta::days(6);
+                    let when = if far {
+                        d.at.format("%-d %b %H:%M").to_string().to_lowercase()
+                    } else {
+                        stamp(d.at)
+                    };
+                    format!("{when} {}{}", i.text, if d.late(t) { "  overdue" } else { "" })
+                };
                 say(if l.is_empty() {
                     "No reminders. Type remind 3pm <what>.".into()
                 } else {
-                    l.join("\n")
+                    l.iter().map(line).collect::<Vec<_>>().join("\n")
                 })
             }
-            Cmd::RemindDelete(n) => {
-                if !(1..=self.settings.reminders.len()).contains(&n) {
-                    return warn(format!("There is no reminder {n}."));
+            Cmd::Done(which) => {
+                let today = here().date();
+                let monday = today - TimeDelta::days(today.weekday().num_days_from_monday().into());
+                let (from, to) = match which {
+                    "yesterday" => (today - TimeDelta::days(1), today - TimeDelta::days(1)),
+                    "week" => (monday, today),
+                    "last week" => (monday - TimeDelta::days(7), monday - TimeDelta::days(1)),
+                    "month" => (today.with_day(1).unwrap_or(today), today),
+                    _ => (today, today),
+                };
+                let all = self.book.done(from, to, |at| local(at).date());
+                if all.is_empty() {
+                    let this = if which == "week" || which == "month" { "this " } else { "" };
+                    return say(format!("Nothing ticked {this}{which}."));
                 }
-                let r = self.settings.reminders.remove(n - 1);
-                self.save_settings(format!("deleted: {}", r.what))
+                let day = |(d, l): (&NaiveDate, &Vec<&str>)| format!("{}\n[x] {}", d.format("%a %-d %b").to_string().to_lowercase(), l.join("\n[x] "));
+                say(all.iter().map(day).collect::<Vec<_>>().join("\n"))
             }
             Cmd::Agenda { tomorrow } => self.agenda(tomorrow),
             Cmd::Event(s) => {
@@ -644,7 +680,7 @@ impl State {
             "tick" => b.tick(id, now, t),
             "delete" => b.delete(id, now),
             "edit" => b.edit(id, text, now),
-            "clear" => b.clear_ticked(now),
+            "clear" => b.clear_ticked(now, |at| local(at).date()),
             "pin" => b.pin(id, now),
             "up" => b.shift(id, -1, now, t.date()),
             "down" => b.shift(id, 1, now, t.date()),
@@ -672,33 +708,28 @@ impl State {
             s.timer_rang = true;
             l.push(alert("Timer done", ""));
         }
-        s.reminders.retain(|r| {
-            if r.at <= t {
-                l.push(alert(&r.what, &format!("reminder, {}", stamp(local(r.at)))));
-            }
-            r.at > t
-        });
-        let first = s.due_seen == 0;
-        let mut due = false;
-        if first {
+        let before = (s.due_seen, s.due_rung.len());
+        if s.due_seen == 0 {
             s.due_seen = t;
-        } else if s.due_alerts {
+        }
+        if s.due_alerts {
+            let mut open = BTreeSet::new();
             for i in notes::live(&self.book.items, false) {
                 let Some(d) = i.due().filter(|d| d.timed && !i.done) else { continue };
-                if (s.due_seen + 1..=t).contains(&millis(d.at)) {
-                    due = true;
+                let (at, name) = (millis(d.at), format!("{}|{d}", i.id));
+                // One that was last changed after it was due was already late then, so it stays quiet.
+                if at > s.due_seen && at <= t && i.changed < at && s.due_rung.insert(name.clone()) {
                     l.push(Notice {
                         title: i.text.clone(),
-                        body: "due now".into(),
+                        body: if t - at < 5 * 60_000 { "due now".into() } else { d.words(here()) },
                         kind: Kind::Due(i.id.clone(), d.to_string()),
                     });
                 }
+                open.insert(name);
             }
+            s.due_rung.retain(|n| open.contains(n));
         }
-        if due {
-            s.due_seen = t;
-        }
-        if first || !l.is_empty() {
+        if !l.is_empty() || before != (s.due_seen, s.due_rung.len()) {
             self.save_settings(String::new());
         }
         l
@@ -716,10 +747,7 @@ impl State {
             let at = here() + TimeDelta::hours(1);
             let p = Plan {
                 text: String::new(),
-                due: Some(Due {
-                    at: at.with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(at),
-                    timed: true,
-                }),
+                due: Some(Due { at: minute(at), timed: true }),
                 repeat: None,
             };
             self.edit_book(|b, now| b.plan(id, Some(&p), now));
@@ -919,7 +947,8 @@ mod tests {
             repeat,
         };
         let day = cli_core::due::Repeat::Days(1);
-        d.0.edit_book(|b, now| b.add_task(&p("once", None), now) && b.add_task(&p("daily", Some(day)), now));
+        d.0.edit_book(|b, now| b.add_task(&p("late when added", None), now));
+        d.0.edit_book(|b, _| b.add_task(&p("once", None), 1) && b.add_task(&p("daily", Some(day)), 1));
         let l = d.0.ring();
         assert_eq!(l.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["once", "daily"]);
         assert!(d.0.ring().is_empty(), "only once");
@@ -941,10 +970,17 @@ mod tests {
         assert_eq!(d.0.ring()[0].title, "Timer done");
         assert!(d.0.ring().is_empty());
         assert!(d.0.run("remind 20m tea").text.ends_with(": tea"));
-        assert!(d.0.run("reminders").text.starts_with("1. "));
-        d.0.settings.reminders[0].at = now() - 1;
-        assert_eq!(d.0.ring()[0].title, "tea");
-        assert_eq!(d.0.run("reminders").text, "No reminders. Type remind 3pm <what>.");
+        assert!(d.0.run("reminders").text.contains(" tea"));
+        assert!(
+            d.0.view().tasks.iter().any(|t| t.text == "tea" && t.due.is_some()),
+            "a task, so the phone gets it too"
+        );
+        assert!(d.0.run("done").text.ends_with("\n[x] once"));
+        assert_eq!(d.0.run("done yesterday").text, "Nothing ticked yesterday.");
+        d.0.change("clear", "", "");
+        assert!(d.0.run("done this week").text.ends_with("\n[x] once"), "also after it was cleared away");
+        d.0.alerts(false);
+        assert!(d.0.run("remind 3h tea").warn);
         assert!(d.0.run("remind 6 eggs").text.starts_with("Use: remind"));
     }
 

@@ -89,7 +89,7 @@ impl Due {
     }
 }
 
-/// Every so many days, weeks or months, or Monday to Friday.
+/// Every so many days, weeks or months, Monday to Friday, or chosen days of the week.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Repeat {
     Days(u32),
@@ -97,8 +97,19 @@ pub enum Repeat {
     /// The second is the day of the month, so that the 31st comes back after February.
     Months(u32, u32),
     Weekday,
+    /// Two to six days of the week, but not Monday to Friday. The lowest bit is Monday.
+    Chosen(u8),
 }
-use Repeat::{Months, Weekday, Weeks};
+use Repeat::{Chosen, Months, Weekday, Weeks};
+
+const WEEK: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+/// The name of a day, as part of a pattern.
+const NAME: &str = "(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:days?)?";
+
+fn chosen(days: u8) -> String {
+    let l: Vec<&str> = WEEK.into_iter().enumerate().filter(|(i, _)| days >> i & 1 == 1).map(|(_, d)| d).collect();
+    l.join(" ")
+}
 
 impl fmt::Display for Repeat {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -107,6 +118,7 @@ impl fmt::Display for Repeat {
             Weeks(n) => write!(f, "{n} week"),
             Months(n, d) => write!(f, "{n} month {d}"),
             Weekday => write!(f, "weekday"),
+            Chosen(d) => write!(f, "{}", chosen(*d)),
         }
     }
 }
@@ -115,7 +127,10 @@ impl Repeat {
     /// As written in the file.
     pub fn read(s: &str) -> Option<Self> {
         static FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(?:([1-9][0-9]{0,2}) (?:(day)|(week)|month ([1-9]|[12][0-9]|3[01]))|weekday)$").unwrap());
-        let m = FORM.captures(s)?;
+        let Some(m) = FORM.captures(s) else {
+            // Monday to Friday this way round is read too, and comes round just the same.
+            return (1..127).filter(|d: &u8| d.count_ones() > 1).find(|d| chosen(*d) == s).map(Chosen);
+        };
         let Some(n) = m.get(1) else { return Some(Weekday) };
         let n = n.as_str().parse().ok()?;
         Some(match m.get(4) {
@@ -133,6 +148,7 @@ impl Repeat {
             Months(n, _) if n % 12 == 0 => each(n / 12, "year"),
             Months(n, _) => each(n, "month"),
             Weekday => "every weekday".into(),
+            Chosen(d) => format!("every {}", chosen(d)),
         }
     }
 
@@ -141,12 +157,22 @@ impl Repeat {
         match *self {
             Repeat::Days(n) => days(n),
             Weeks(n) => days(n * 7),
-            Weekday => days(1),
+            Weekday | Chosen(_) => days(1),
             Months(n, day) => {
                 let first = t.with_day(1)?.checked_add_months(chrono::Months::new(k.checked_mul(n)?))?;
                 (1..=day).rev().find_map(|d| first.with_day(d))
             }
         }
+    }
+
+    /// Whether it can be on that day of the week.
+    fn fits(&self, t: NaiveDateTime) -> bool {
+        let on = match *self {
+            Weekday => 0b11111,
+            Chosen(d) => d,
+            _ => return true,
+        };
+        on >> t.weekday().num_days_from_monday() & 1 == 1
     }
 
     /// When it is due again after being done. `slot` is when it was meant to be, if this one was moved: the rest
@@ -157,7 +183,7 @@ impl Repeat {
         (1..)
             .map_while(|k| self.step(from.at, k))
             .map(|at| Due { at, ..from })
-            .find(|d| d.at > after && !d.late(now) && (*self != Weekday || !weekend(d.at)))
+            .find(|d| d.at > after && !d.late(now) && self.fits(d.at))
     }
 
     fn of(n: u32, unit: &str, d: Due, now: NaiveDateTime) -> Option<Plan> {
@@ -174,7 +200,7 @@ impl Repeat {
                 return None;
             }
         }
-        let due = if r == Weekday && weekend(d.at) { r.next(d, None, now)? } else { d };
+        let due = if !r.fits(d.at) { r.next(d, None, now)? } else { d };
         Some(Plan::new("", Some(due), Some(r)))
     }
 
@@ -193,6 +219,41 @@ impl Repeat {
         Some(Plan::new("", Some(due), Some(r)))
     }
 
+    /// Several days, for "every mon, wed and fri 2pm" or "every tue to thu".
+    fn some(names: &str, time: &str, now: NaiveDateTime) -> Option<Plan> {
+        static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("{NAME}|to|-")).unwrap());
+        let (mut days, mut last, mut range) = (0u8, 0, false);
+        for w in WORD.find_iter(names).map(|m| m.as_str()) {
+            if w == "to" || w == "-" {
+                range = true;
+                continue;
+            }
+            let d = WEEK.iter().position(|n| w.starts_with(n))?;
+            while range && last != d {
+                last = (last + 1) % 7;
+                days |= 1 << last;
+            }
+            days |= 1 << d;
+            (last, range) = (d, false);
+        }
+        let r = match days {
+            0b11111 => Weekday,
+            0b1111111 => Repeat::Days(1),
+            d if d.count_ones() == 1 => Weeks(1),
+            d => Chosen(d),
+        };
+        let t = Due::typed(format!("today {time}").trim(), now)?;
+        let due = (0..=7)
+            .filter_map(|k| {
+                Some(Due {
+                    at: t.at.checked_add_days(chrono::Days::new(k))?,
+                    ..t
+                })
+            })
+            .find(|d| !d.late(now) && Chosen(days).fits(d.at))?;
+        Some(Plan::new("", Some(due), Some(r)))
+    }
+
     /// Reads what follows "every". `front` is when it starts, if that came first, as in "fri 3pm every week".
     fn typed(s: &str, now: NaiveDateTime, front: Option<Due>) -> Option<Plan> {
         fn whole(s: &str) -> Regex {
@@ -202,6 +263,7 @@ impl Repeat {
         static DAYS: LazyLock<Regex> = LazyLock::new(|| whole("(?:(other|second|2nd) )?((?:mon|tue|wed|thu|fri|sat|sun)[a-z]*(?: .+)?)"));
         static NTH: LazyLock<Regex> = LazyLock::new(|| whole("(?:on )?(?:the )?([0-9]{1,2})(?:st|nd|rd|th)(?: (.+))?"));
         static DATE: LazyLock<Regex> = LazyLock::new(|| whole("(?:[0-9]{1,2}(?:st|nd|rd|th)? )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec).*"));
+        static SOME: LazyLock<Regex> = LazyLock::new(|| whole(&format!("({NAME}(?:(?: ?, ?and | ?, ?| ?& ?| and | to | ?- ?| ){NAME})+)(?: (.+))?")));
         let q = s.trim().to_lowercase();
         let nth = |s: &str, n| NTH.captures(s).and_then(|m| Repeat::nth(&m[1], m.get(2).map_or("", |g| g.as_str()), n, now));
         if let Some(m) = UNITS.captures(&q) {
@@ -227,6 +289,9 @@ impl Repeat {
         if front.is_some() {
             return None;
         }
+        if let Some(m) = SOME.captures(&q) {
+            return Repeat::some(&m[1], m.get(2).map_or("", |g| g.as_str()), now);
+        }
         if let Some(m) = DAYS.captures(&q) {
             return Repeat::of(if m.get(1).is_some() { 2 } else { 1 }, "week", Due::typed(&m[2], now)?, now);
         }
@@ -235,10 +300,6 @@ impl Repeat {
         }
         nth(&q, 1)
     }
-}
-
-fn weekend(t: NaiveDateTime) -> bool {
-    matches!(t.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
 }
 
 /// What was typed for a task: its words, when it is due, and how often.
@@ -332,6 +393,15 @@ mod tests {
             ("rego due 4 mar every year", "rego|2027-03-04|12 month 4"),
             ("Grease press due every 2 months", "Grease press|2026-12-25|2 month 25"),
             ("order plate fri 2pm", "order plate|2026-12-25T14:00|"),
+            ("gym every mon wed fri 2pm", "gym|2026-12-25T14:00|mon wed fri"),
+            ("gym every Mon, Wed and Fri at 9am", "gym|2026-12-28T09:00|mon wed fri"),
+            ("bins every tuesday & thursday", "bins|2026-12-29|tue thu"),
+            ("toolbox every mon to thu 7am", "toolbox|2026-12-28T07:00|mon tue wed thu"),
+            ("prestart every mon-fri", "prestart|2026-12-25|weekday"),
+            ("x every sat to mon", "x|2026-12-26|mon sat sun"),
+            ("x every mon mon", "x|2026-12-28|1 week"),
+            ("x every fri mon", "x|2026-12-25|mon fri"),
+            ("x every mon to sun", "x|2026-12-25|1 day"),
             ("order plate 12 jan", "order plate|2027-01-12|"),
             ("ring Sample tomorrow", "ring Sample|2026-12-26|"),
             ("pay due 4/3", "pay|2027-03-04|"),
@@ -341,6 +411,7 @@ mod tests {
         }
         for q in [
             "check every weld",
+            "check every mon wed weld",
             "every fri 3pm",
             "test every 3 beams",
             "bolt every 300",
@@ -362,6 +433,7 @@ mod tests {
     fn words() {
         assert_eq!(Plan::split("a every fri 3pm", now()).words(now()), "due today 15:00, every week");
         assert_eq!(Months(24, 1).words(), "every 2 years");
+        assert_eq!(Repeat::read("mon wed").unwrap().words(), "every mon wed");
         assert_eq!(Plan::typed("every thing", now()), None);
         assert_eq!(Plan::typed("fri 2pm every week", now()).unwrap().repeat, Some(Weeks(1)));
         let w = |s| Due::read(s).unwrap().words(now());
@@ -371,7 +443,21 @@ mod tests {
         for bad in ["soon", "2027-02-30", "2027-01-05T14:00:00Z", "2027-02-30T10:00", "2027-1-5", "15"] {
             assert_eq!(Due::read(bad), None, "{bad}");
         }
-        for bad in ["0 day", "01 day", "1000 day", "1 month", "1 month 32", "1 year", "Weekday"] {
+        for bad in [
+            "0 day",
+            "01 day",
+            "1000 day",
+            "1 month",
+            "1 month 32",
+            "1 year",
+            "Weekday",
+            "wed mon",
+            "mon mon",
+            "mon",
+            "mon  wed",
+            "mon tue wed thu fri sat sun",
+            "mon,wed",
+        ] {
             assert_eq!(Repeat::read(bad), None, "{bad}");
         }
     }

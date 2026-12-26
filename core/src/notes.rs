@@ -4,7 +4,7 @@ use chrono::{NaiveDate, NaiveDateTime};
 use regex::Regex;
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Deletions are remembered for this long, in milliseconds.
@@ -67,6 +67,55 @@ impl Item {
     }
     pub fn ticked(&self, today: NaiveDate) -> bool {
         self.done || self.resting(today)
+    }
+
+    /// The days it was ticked, oldest first, as far as they are written down.
+    fn finished(&self) -> Vec<NaiveDate> {
+        let day = |d: &Value| Due::read(d.as_str()?).filter(|d| !d.timed).map(|d| d.at.date());
+        let l = self.detail("finished").and_then(Value::as_array);
+        l.and_then(|l| l.iter().map(day).collect()).unwrap_or_default()
+    }
+    /// The same, with what an app that doesn't write them down leaves to go by. `day_of` is the day here at some time.
+    pub fn days(&self, day_of: impl Fn(i64) -> NaiveDate) -> Vec<NaiveDate> {
+        if self.note {
+            return vec![];
+        }
+        let mut l = self.finished();
+        let last = self.last().filter(|_| self.repeat().is_some()).map(|l| l.0);
+        let changed = (self.done && l.is_empty()).then(|| day_of(self.changed));
+        for d in last.into_iter().chain(changed) {
+            if !l.contains(&d) {
+                l.push(d);
+            }
+        }
+        l.sort();
+        l
+    }
+    /// Its words, also after it was cleared away as done.
+    pub fn words(&self) -> Option<&str> {
+        if self.gone {
+            self.detail("was")?.as_str()
+        } else {
+            Some(&self.text)
+        }
+    }
+    fn set_finished(&mut self, l: &[NaiveDate]) {
+        const MOST: usize = 100;
+        let l: Vec<Value> = l[l.len().saturating_sub(MOST)..].iter().map(|d| d.to_string().into()).collect();
+        self.set("finished", (!l.is_empty()).then(|| l.into()));
+    }
+    fn finish(&mut self, day: NaiveDate) {
+        let mut l = self.finished();
+        l.push(day);
+        self.set_finished(&l);
+    }
+    /// Takes back the latest, or only if it was on that day.
+    fn unfinish(&mut self, day: Option<NaiveDate>) {
+        let mut l = self.finished();
+        if l.last().is_some_and(|d| day.is_none_or(|day| *d == day)) {
+            l.pop();
+            self.set_finished(&l);
+        }
     }
 
     /// Changes one detail, or takes it away. The rest stay, whoever wrote them.
@@ -390,10 +439,20 @@ impl Book {
         };
         let what = if i.ticked(at.date()) { "unticked task" } else { "ticked task" };
         let (Some(due), Some(repeat), false) = (i.due(), i.repeat(), i.done) else {
-            return self.change(what, &[id], now, |i| i.done = !i.done);
+            return self.change(what, &[id], now, |i| {
+                i.done = !i.done;
+                if i.done {
+                    i.finish(at.date())
+                } else {
+                    i.unfinish(None)
+                }
+            });
         };
         if let Some((_, due, slot)) = i.last().filter(|_| i.resting(at.date())) {
-            return self.change(what, &[id], now, |i| i.time(Some(due), Some(repeat), slot));
+            return self.change(what, &[id], now, |i| {
+                i.time(Some(due), Some(repeat), slot);
+                i.unfinish(Some(at.date()));
+            });
         }
         let slot = i.slot();
         let Some(next) = repeat.next(due, slot, at) else { return false };
@@ -402,6 +461,7 @@ impl Book {
         self.change(what, &[id], now, |i| {
             i.time(Some(next), Some(repeat), None);
             i.set("last", Some(last.clone().into()));
+            i.finish(at.date());
         })
     }
 
@@ -451,9 +511,27 @@ impl Book {
         self.change(what, &[id], now, wipe)
     }
 
-    pub fn clear_ticked(&mut self, now: i64) -> bool {
+    /// Takes ticked tasks off the list. Unlike one that was deleted, what it was and when it was done stay known.
+    pub fn clear_ticked(&mut self, now: i64, day_of: impl Fn(i64) -> NaiveDate) -> bool {
         let ids: Vec<String> = live(&self.items, false).iter().filter(|i| i.done).map(|i| i.id.clone()).collect();
-        self.change("cleared ticked tasks", &ids.iter().map(String::as_str).collect::<Vec<_>>(), now, wipe)
+        self.change("cleared ticked tasks", &ids.iter().map(String::as_str).collect::<Vec<_>>(), now, |i| {
+            let (days, was) = (i.days(&day_of), std::mem::take(&mut i.text));
+            wipe(i);
+            i.set("was", Some(was.into()));
+            i.set_finished(&days);
+        })
+    }
+
+    /// What was ticked on each day, from the first to the last.
+    pub fn done(&self, from: NaiveDate, to: NaiveDate, day_of: impl Fn(i64) -> NaiveDate) -> BTreeMap<NaiveDate, Vec<&str>> {
+        let mut all: BTreeMap<NaiveDate, Vec<&str>> = BTreeMap::new();
+        for i in &self.items {
+            let Some(words) = i.words() else { continue };
+            for d in i.days(&day_of).into_iter().collect::<BTreeSet<_>>().range(from..=to) {
+                all.entry(*d).or_default().push(words);
+            }
+        }
+        all
     }
 
     pub fn can_undo(&self) -> Option<&str> {

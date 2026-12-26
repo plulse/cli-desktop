@@ -35,6 +35,12 @@ jobs:
         with:
           name: windows-pictures
           path: shots
+  notes-format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: packaging/format-check.sh
   arch:
     runs-on: ubuntu-24.04
     container: archlinux:latest

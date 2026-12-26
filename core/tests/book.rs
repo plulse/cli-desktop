@@ -71,11 +71,11 @@ fn clearing_ticked() {
     for t in ["a", "b", "c"] {
         b.add(false, t, 1);
     }
-    assert!(!b.clear_ticked(2));
+    assert!(!b.clear_ticked(2, |_| noon().date()));
     let (x, y) = (id(&b, "a"), id(&b, "c"));
     b.tick(&x, 3, noon());
     b.tick(&y, 3, noon());
-    assert!(b.clear_ticked(4));
+    assert!(b.clear_ticked(4, |_| noon().date()));
     assert_eq!(words(&b, false), ["b"]);
     b.undo(5);
     assert_eq!(words(&b, false), ["x a", "b", "x c"]);
@@ -119,7 +119,7 @@ fn repeating() {
     assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#, "moved back");
     b.tick(&i, 4, noon());
     assert!(b.items[0].resting(noon().date()) && !b.items[0].done);
-    assert!(!b.clear_ticked(5), "one that rests is not cleared away");
+    assert!(!b.clear_ticked(5, |_| noon().date()), "one that rests is not cleared away");
     b.undo(6);
     assert_eq!(details(&b), r#","due":"2027-01-05","repeat":"1 week""#);
     b.plan(&i, None, 7);
@@ -172,4 +172,31 @@ fn pins_and_moves() {
 fn finding_tags() {
     let l: Vec<String> = tags("#Work bolts #6 a#b #site-2, #6mm\n#ünï").into_iter().collect();
     assert_eq!(l, ["#6mm", "#site-2", "#work", "#ünï"]);
+}
+
+#[test]
+fn what_was_done() {
+    let today = noon().date();
+    let day = |_| today;
+    let mut b = Book::default();
+    for t in ["a", "b", "c", "d"] {
+        b.add(false, t, 1);
+    }
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|t| id(&b, t)).collect();
+    for i in &ids {
+        b.tick(i, 2, noon());
+    }
+    b.tick(&ids[1], 3, noon());
+    let done = |b: &Book| b.done(today, today, day).get(&today).map(|l| l.join(" ")).unwrap_or_default();
+    assert_eq!(done(&b), "a c", "unticked again");
+    b.clear_ticked(4, day);
+    assert_eq!(done(&b), "a c", "cleared away");
+    assert_eq!(words(&b, false), ["b", "d"]);
+    b.undo(5);
+    b.delete(&ids[0], 6);
+    assert_eq!(done(&b), "c", "deleted");
+    assert!(b.done(today.succ_opt().unwrap(), today.succ_opt().unwrap(), day).is_empty());
+    // Ticked by something that doesn't write it down.
+    b.items.iter_mut().for_each(|i| i.extra.clear());
+    assert_eq!(done(&b), "c");
 }

@@ -1,7 +1,7 @@
 //! What this computer remembers besides notes. None of it goes in the shared file.
 use cli_core::cmd::BOXES;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -25,9 +25,10 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, String>,
     /// Whether this computer says when a task with a time comes due.
     pub due_alerts: bool,
-    /// When it last did, so that none is missed or repeated.
+    /// Tasks due before this never do.
     pub due_seen: i64,
-    pub reminders: Vec<Reminder>,
+    /// Those that have been said, as "id|when".
+    pub due_rung: BTreeSet<String>,
     /// When the timer ends, or 0.
     pub timer: i64,
     pub timer_rang: bool,
@@ -41,12 +42,6 @@ pub struct Panel {
     pub left: bool,
     /// Under other windows instead of over them.
     pub back: bool,
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
-pub struct Reminder {
-    pub at: i64,
-    pub what: String,
 }
 
 impl Default for Settings {
@@ -65,7 +60,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             due_alerts: true,
             due_seen: 0,
-            reminders: vec![],
+            due_rung: BTreeSet::new(),
             timer: 0,
             timer_rang: false,
         }
@@ -77,7 +72,7 @@ impl Settings {
         let mut s = match fs::read_to_string(path).map(|t| serde_json::from_str(&t)) {
             Ok(Ok(s)) => s,
             Ok(Err(_)) => {
-                // Routines and reminders are worth keeping, even in a file that has to be put right by hand.
+                // Routines and shortcuts are worth keeping, even in a file that has to be put right by hand.
                 let _ = fs::copy(path, path.with_extension("damaged"));
                 Settings::default()
             }

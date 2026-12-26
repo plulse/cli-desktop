@@ -20,9 +20,11 @@ On KDE, open it over any program with a shortcut of your own: System Settings > 
 
 ## Use it
 
-Type `help` for every command. A task can be due or repeat: `task order plate fri 2pm`, `task bins out every mon 7am`. A tag such as `#work` anywhere in the text groups notes and tasks. On a picked row: space ticks, `d` sets when it is due, `e` edits, `p` pins, ctrl+up and ctrl+down move it, and delete removes it. While editing, shift+enter starts a new line. ctrl+z undoes the last change.
+Type `help` for every command. A task can be due or repeat: `task order plate fri 2pm`, `task bins out every mon 7am`, `task gym every mon wed fri`. A tag such as `#work` anywhere in the text groups notes and tasks. On a picked row: space ticks, `d` sets when it is due, `e` edits, `p` pins, ctrl+up and ctrl+down move it, and delete removes it. While editing, shift+enter starts a new line. ctrl+z undoes the last change.
 
-Notifications for tasks, reminders and the timer need the program to be running, so turn on "start with the computer" in the options (ctrl+,).
+`remind 3pm <what>` adds a task with a time, so the phone gets it too. `done week` lists what you ticked.
+
+Notifications for tasks and the timer need the program to be running, so turn on "start with the computer" in the options (ctrl+,).
 
 **Privacy.** Notes stay on your computer and in the file you choose. The only use of the internet is on Windows: once a day it asks GitHub whether there is a newer version.
 

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 fn cases(f: &str) -> Vec<Value> {
     let p = format!("{}/../notes-format/{f}", env!("CARGO_MANIFEST_DIR"));
     let l: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
-    assert!(l.len() >= 5);
+    assert!(!l.is_empty());
     l
 }
 
@@ -77,10 +77,28 @@ fn ticking() {
             items(&json!([o])).remove(0)
         };
         let (now, mut want) = (at(&c["now"]), full(&c["after"]));
-        let mut b = Book::new(vec![full(&c["before"])]);
+        want.done = c["ticked"] == true && want.repeat().is_none();
+        let mut before = full(&c["before"]);
+        before.done = c["done"] == true;
+        let mut b = Book::new(vec![before]);
         assert!(b.tick("a", 5, now), "{}", c["name"]);
         want.changed = 5;
         assert_eq!(b.items[0], want, "{}", c["name"]);
         assert_eq!(json!(b.items[0].ticked(now.date())), c["ticked"], "{}", c["name"]);
+    }
+}
+
+#[test]
+fn clearing() {
+    let day = |_| Due::read("2027-01-05").unwrap().at.date();
+    for c in cases("clears.json") {
+        let full = |v: &Value, changed: i64| {
+            let mut o = v.clone();
+            o["changed"] = json!(changed);
+            items(&json!([o])).remove(0)
+        };
+        let mut b = Book::new(vec![full(&c["before"], 1)]);
+        assert!(b.clear_ticked(5, day), "{}", c["name"]);
+        assert_eq!(b.items[0], full(&c["after"], 5), "{}", c["name"]);
     }
 }

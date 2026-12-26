@@ -1,7 +1,8 @@
 ## 1.1.0
 
-- Tasks can be due, and can repeat: `task bins out every mon 7am`. Repeating tasks can be ticked here too.
-- A notification when a task with a time is due, with buttons for done and in 1 hour. Also `remind`, `timer`, `today` and `tomorrow`.
+- Tasks can be due, and can repeat: `task bins out every mon 7am`, or on chosen days: `every mon wed fri`. Repeating tasks can be ticked here too.
+- `done`, `done week` and more list what you ticked, here or on the phone.
+- A notification when a task with a time is due, with buttons for done and in 1 hour. `remind` adds a task that syncs with the phone. Also `timer`, `today` and `tomorrow`.
 - Pin, move, and tag notes and tasks. Notes can have several lines.
 - A panel with your tasks at the edge of the screen.
 - Open programs, folders and sites by name, search the web, and give programs your own names.

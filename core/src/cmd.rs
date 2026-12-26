@@ -8,6 +8,7 @@ pub const BOX: &str = "box <name> on, off, left, right, up or down";
 pub const ROUTINE: &str = "routine <word> = <command>, <command>. Use ; between them if one has a comma in it";
 pub const EVENT: &str = "event fri 2pm <what>, event 12 jan 9am-11am <what>, or event tomorrow <what> for the whole day";
 pub const REMIND: &str = "remind 3pm <what>, remind tomorrow 9am <what>, or remind 20m <what>";
+pub const DONE: [&str; 5] = ["today", "yesterday", "week", "last week", "month"];
 pub const TIMER: &str = "timer <minutes>, up to 1440, or timer off";
 pub const EXPORT: &str = "export text, export word or export csv";
 pub const PANEL: &str = "panel on, off, left, right, front or back";
@@ -42,8 +43,9 @@ pub enum Cmd {
     Timer(f64),
     TimerOff,
     Remind(String),
-    RemindDelete(usize),
     Reminders,
+    /// What was ticked, for one of DONE.
+    Done(&'static str),
     /// What is due today, or tomorrow.
     Agenda {
         tomorrow: bool,
@@ -96,6 +98,7 @@ pub fn parse(raw: &str) -> Cmd {
         ("timer", true) => return Cmd::Usage(TIMER),
         ("remind", true) => return Cmd::Usage(REMIND),
         ("reminders", true) => return Cmd::Reminders,
+        ("done", true) => return Cmd::Done("today"),
         ("today", true) => return Cmd::Agenda { tomorrow: false },
         ("tomorrow", true) => return Cmd::Agenda { tomorrow: true },
         ("event", true) => return Cmd::Usage(EVENT),
@@ -114,11 +117,11 @@ pub fn parse(raw: &str) -> Cmd {
             let n = rest.parse().ok().filter(|n: &f64| *n > 0.0 && *n <= 1440.0);
             return n.map_or(Cmd::Usage(TIMER), Cmd::Timer);
         }
-        ("remind", false) => {
-            return match rest.strip_prefix("del ").and_then(|n| n.trim().parse().ok()) {
-                Some(n) => Cmd::RemindDelete(n),
-                None => Cmd::Remind(rest.into()),
-            }
+        ("remind", false) => return Cmd::Remind(rest.into()),
+        ("done", false) => {
+            let l = rest.to_lowercase();
+            let which = DONE.into_iter().find(|d| *d == l.strip_prefix("this ").unwrap_or(&l));
+            return which.map_or(Cmd::Usage("done, then today, yesterday, week, last week, month"), Cmd::Done);
         }
         ("event", false) => return Cmd::Event(rest.into()),
         ("routine", false) => return routine(rest),
@@ -301,7 +304,10 @@ mod tests {
             assert_eq!(parse(bad), Cmd::Usage(TIMER), "{bad}");
         }
         assert_eq!(parse("alias Mail = outlook new"), Cmd::Alias("mail".into(), "outlook new".into()));
-        assert_eq!(parse("remind del 2"), Cmd::RemindDelete(2));
+        for (s, want) in [("done", "today"), ("Done this week", "week"), ("done last week", "last week")] {
+            assert_eq!(parse(s), Cmd::Done(want));
+        }
+        assert_eq!(parse("done oven"), Cmd::Usage("done, then today, yesterday, week, last week, month"));
         assert_eq!(parse("today bolts"), Cmd::Find("today bolts".into()));
         assert_eq!(parse("background Color"), Cmd::Background("colour".into()));
         assert_eq!(parse("order plate"), Cmd::Find("order plate".into()));

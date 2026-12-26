@@ -1,0 +1,6 @@
+//! Everything about notes, commands and the shared file that needs no window, so it can be tested on its own.
+pub mod calc;
+pub mod cmd;
+pub mod notes;
+pub mod sync;
+pub mod units;

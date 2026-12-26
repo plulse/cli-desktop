@@ -1,0 +1,32 @@
+name: Installer
+# Installs, updates and removes the program on Windows. It is slow, so it runs before each release, and when one of these changes.
+on:
+  workflow_call:
+  push:
+    paths:
+      - .github/workflows/installer.yml
+      - app/tauri.conf.json
+      - app/src/update.rs
+      - app/tests/install.ps1
+  pull_request:
+    paths:
+      - .github/workflows/installer.yml
+      - app/tauri.conf.json
+      - app/src/update.rs
+      - app/tests/install.ps1
+permissions:
+  contents: read
+jobs:
+  windows-installer:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-installer-${{ hashFiles('Cargo.lock') }}
+      - run: ./app/tests/install.ps1
+        shell: pwsh

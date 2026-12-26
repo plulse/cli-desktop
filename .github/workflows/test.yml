@@ -1,8 +1,12 @@
 name: Test
+# Not for changes to these alone, which can't break the program. notes-format/README.md is not one of them: it has to match the launcher's.
+# The Windows installer has its own tests, in installer.yml.
 on:
   workflow_call:
   push:
+    paths-ignore: [README.md, CLAUDE.md, CHANGELOG.md]
   pull_request:
+    paths-ignore: [README.md, CLAUDE.md, CHANGELOG.md]
 permissions:
   contents: read
 jobs:
@@ -70,16 +74,3 @@ jobs:
         with:
           name: arch-package
           path: dist/*.pkg.tar.zst
-  windows-installer:
-    runs-on: windows-2025
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: windows-installer-${{ hashFiles('Cargo.lock') }}
-      - run: ./app/tests/install.ps1
-        shell: pwsh

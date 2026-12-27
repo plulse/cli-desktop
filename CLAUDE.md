@@ -35,7 +35,7 @@ CLI Launcher, CLI Desktop, CLI Keyboard and CLI Dictionary carry this part word 
 ## Tests
 
 - Before pushing: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. One test: `cargo test --workspace <part of its name>`. For a change to the windows, also look at it running. For a change to dates, run `tools/weekdays.sh` too: it runs the tests on each day of a week. GitHub runs it on every push.
-- GitHub tests Linux, Arch and Windows, and takes pictures. That takes 6 to 8 minutes, so check in after 8. It skips a push that only changes `README.md`, `CLAUDE.md` or `CHANGELOG.md`.
+- GitHub tests Linux, Arch and Windows, and takes pictures. That takes 4 to 5 minutes, so check in after 5. It keeps the built libraries between runs, and takes about 7 when it has to build them again: after Arch updates Rust or a window library, or on `main` after a week without a run. It skips a push that only changes `README.md`, `CLAUDE.md` or `CHANGELOG.md`.
 - The Windows installer test is slow, up to 12 minutes, so check in after 13. It runs before a release, or when the installer or updater changes. If another file starts to matter to them, add it in `installer.yml`.
 - In a test of the real program, wait for its window and not for a fixed time.
 - When the look changes, send the owner a picture of it at the settings they use, before asking about a release.

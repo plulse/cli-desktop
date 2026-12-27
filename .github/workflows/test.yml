@@ -68,6 +68,15 @@ jobs:
       - run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk-layer-shell namcap desktop-file-utils sway swaybg grim wtype python-pillow
       - uses: actions/checkout@v4
       - run: desktop-file-validate packaging/cli-desktop.desktop
+      # Libraries built for other versions of these must not be used again, and Arch changes them at any time.
+      - id: arch
+        run: echo "has=$(pacman -Q rust gcc glibc webkit2gtk-4.1 gtk3 gtk-layer-shell | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      # Only the libraries are kept. Our own code is newer after each checkout, so it is always built again.
+      - uses: actions/cache@v4
+        with:
+          path: target
+          key: arch-${{ steps.arch.outputs.has }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: arch-${{ steps.arch.outputs.has }}-
       - run: |
           useradd -m builder && chown -R builder .
           # A throwaway key: the real one is only used for releases.

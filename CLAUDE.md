@@ -34,12 +34,12 @@ CLI Launcher, CLI Desktop, CLI Keyboard and CLI Dictionary carry this part word 
 
 ## Tests
 
-- Before pushing: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. One test: `cargo test --workspace <part of its name>`. For a change to the windows, also look at it running.
+- Before pushing: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. One test: `cargo test --workspace <part of its name>`. For a change to the windows, also look at it running. For a change to dates, run `tools/weekdays.sh` too: it runs the tests on each day of a week. GitHub runs it on every push.
 - GitHub tests Linux, Arch and Windows, and takes pictures. That takes 6 to 8 minutes, so check in after 8. It skips a push that only changes `README.md`, `CLAUDE.md` or `CHANGELOG.md`.
 - The Windows installer test is slow, up to 12 minutes, so check in after 13. It runs before a release, or when the installer or updater changes. If another file starts to matter to them, add it in `installer.yml`.
 - In a test of the real program, wait for its window and not for a fixed time.
 - When the look changes, send the owner a picture of it at the settings they use, before asking about a release.
-- A release can be started while the checks are still running. It builds meanwhile, waits for them, and publishes only if they pass. That takes 6.5 to 11 minutes, so check in after 12. `tools/tested.sh test` and `tools/tested.sh installer` say what the code here has passed.
+- A release can be started while the checks are still running. It builds meanwhile, waits for them, and publishes only if they pass. That usually takes 7 to 9 minutes, so check in after 9, and once more 4 minutes later if it is still running. `tools/tested.sh test` and `tools/tested.sh installer` say what the code here has passed.
 - The installer test builds without full optimising, to save time. What is released is built in full.
 - After a release, check the three pacman signatures against `packaging/cli-desktop.asc`, and the one in `latest.json` against the key in `app/tauri.conf.json`.
 

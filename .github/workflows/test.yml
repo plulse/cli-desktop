@@ -30,7 +30,7 @@ jobs:
       - if: runner.os == 'Linux'
         # Only the downloads are cut short and tried again, so that a slow server can't hold everything up.
         run: |
-          l="libwebkit2gtk-4.1-dev libgtk-layer-shell-dev"
+          l="libwebkit2gtk-4.1-dev libgtk-layer-shell-dev faketime"
           for n in 1 2 3 4; do
             sudo timeout 60 apt-get update -qq && sudo timeout 150 apt-get install -y -qq --download-only $l && break
             [ $n -lt 4 ] || exit 1
@@ -43,6 +43,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - if: runner.os == 'Linux'
+        run: tools/weekdays.sh
       - run: cargo build --locked
       - if: runner.os == 'Windows'
         run: ./app/tests/windows.ps1

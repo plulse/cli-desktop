@@ -128,6 +128,42 @@ fn repeating() {
     assert!(b.items[0].done);
 }
 
+/// Turning one that repeats into a target and back, with a time for just the next one between.
+#[test]
+fn a_target_keeps_only_its_own() {
+    let mut b = Book::default();
+    b.add_task(&Plan::split("gym every day", noon()), 1);
+    let i = id(&b, "gym");
+    let details = |b: &Book| write(&b.items).split("\"deleted\":false").nth(1).unwrap().trim_end_matches("}]}").to_string();
+    let today = noon().date();
+    b.tick(&i, 2, noon());
+    b.plan(&i, Plan::typed("3 times a week", noon()).as_ref(), 3);
+    assert_eq!(details(&b), r#","due":"2027-01-10","finished":["2027-01-04"],"repeat":"1 week","target":3"#);
+    assert!(b.items[0].ticked(today), "ticks stay");
+    b.plan(&i, Plan::typed("wed 6am", noon()).as_ref(), 4);
+    assert_eq!(
+        details(&b),
+        r#","due":"2027-01-06T06:00","finished":["2027-01-04"],"repeat":"1 week","slot":"2027-01-10","target":3"#
+    );
+    assert_eq!(b.items[0].progress(today).unwrap().to_string(), "1/3 this week");
+    b.plan(&i, Plan::typed("every day", noon()).as_ref(), 5);
+    assert_eq!(details(&b), r#","due":"2027-01-04","finished":["2027-01-04"],"repeat":"1 day""#);
+    b.plan(&i, None, 6);
+    assert_eq!(details(&b), r#","finished":["2027-01-04"]"#);
+}
+
+/// 100 days would be only 14 weeks of every day.
+#[test]
+fn a_target_keeps_more_days() {
+    let mut b = Book::default();
+    b.add_task(&Plan::split("gym 7 times a week", noon()), 1);
+    let i = id(&b, "gym");
+    for n in 0..410 {
+        assert!(b.tick(&i, 2, noon() + chrono::TimeDelta::days(n)));
+    }
+    assert_eq!(b.items[0].days(|_| panic!()).len(), 400);
+}
+
 #[test]
 fn details_from_elsewhere_stay() {
     let file = r#"{"app":"cli-notes","version":1,"items":[{"id":"a","kind":"task","text":"bins","done":true,"made":1,"changed":1,"deleted":false,"due":"2027-01-05","new":["x",1],"repeat":"1 week","slot":15}]}"#;

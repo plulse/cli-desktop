@@ -1,7 +1,7 @@
 //! How often a repeating task was done in a row, and the weekly review. notes-format/README.md has the rules, under
 //! Streaks and Weekly review.
-use crate::due::Due;
-use crate::notes::{self, Item};
+use crate::due::{Due, Span};
+use crate::notes::{self, Item, Progress};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 
 #[derive(Debug)]
@@ -14,6 +14,8 @@ pub struct Streak {
     missed: Vec<NaiveDate>,
     /// The day it is still to be done for.
     open: Option<NaiveDate>,
+    /// With a target, `now` and `best` count weeks or months that reached it.
+    target: Option<Progress>,
 }
 
 impl Streak {
@@ -24,6 +26,9 @@ impl Streak {
         let kept = ticked.len();
         ticked.dedup();
         ticked.retain(|d| *d <= today);
+        if let Some(p) = i.progress(today) {
+            return Some(Streak::reached(p, ticked, kept, today));
+        }
         // Each day it falls on starts a stretch that lasts until the next one.
         let on = repeat.around(i.slot().unwrap_or(due).at.date(), *ticked.first().unwrap_or(&today), today);
         let at = |d: NaiveDate| on.iter().rposition(|o| *o <= d);
@@ -46,25 +51,76 @@ impl Streak {
             missed: (first..here).filter(|k| !full[*k]).map(|k| on[k]).collect(),
             open: (!full[here] && due.at.date() <= today).then(|| on[here]),
             ticked,
+            target: None,
         })
     }
 
+    fn reached(p: Progress, ticked: Vec<NaiveDate>, kept: usize, today: NaiveDate) -> Self {
+        let here = p.span.first(today);
+        let start = p.span.first(*ticked.first().unwrap_or(&today));
+        // Every week or month from the first with a tick in it, and whether it reached the target.
+        let mut all: Vec<(NaiveDate, bool)> = vec![];
+        let mut left = &ticked[..];
+        let mut d = start;
+        while d <= here {
+            let n = left.partition_point(|t| *t <= p.span.end(d));
+            all.push((d, n >= p.times as usize));
+            left = &left[n..];
+            d = p.span.end(d) + TimeDelta::days(1);
+        }
+        // This one breaks nothing while it is still open.
+        let closed = &all[..all.len() - usize::from(!all[all.len() - 1].1)];
+        let now = closed.iter().rev().take_while(|w| w.1).count();
+        // The oldest days may be gone, so the first week or month can look emptier than it was.
+        let cut = kept == notes::MOST || kept >= notes::MANY;
+        Streak {
+            now,
+            best: all.split(|w| !w.1).map(<[_]>::len).max().unwrap_or(0),
+            more: cut && now > 0 && closed.len() - now <= 1,
+            missed: vec![],
+            open: None,
+            ticked,
+            target: Some(p),
+        }
+    }
+
+    /// Whether it was never ticked.
+    pub fn none(&self) -> bool {
+        match self.target {
+            Some(_) => self.ticked.is_empty(),
+            None => self.best == 0,
+        }
+    }
+
     pub fn words(&self) -> String {
-        if self.best == 0 {
+        if self.none() {
             return "not ticked yet".into();
         }
-        format!("{}, best {}", self.short(), self.best)
+        let far = self.target.map_or(String::new(), |p| format!(", {p}"));
+        format!("{}, best {}{far}", self.short(), self.best)
     }
 
     /// Without the best.
     pub fn short(&self) -> String {
-        if self.best == 0 {
+        if self.none() {
             return self.words();
         }
-        format!("{}{} in a row", self.now, if self.more { " or more" } else { "" })
+        let of = self
+            .target
+            .map_or(String::new(), |p| format!(" {}{}", p.span, if self.now == 1 { "" } else { "s" }));
+        format!("{}{of}{} in a row", self.now, if self.more { " or more" } else { "" })
+    }
+
+    /// What the marks in `weeks` mean.
+    pub fn key(&self) -> &'static str {
+        match self.target {
+            Some(_) => "x done",
+            None => "x done, - missed, o still to do",
+        }
     }
 
     /// The last five weeks, each with its Monday: x for a day it was ticked, - for one missed, o for one still to do.
+    /// With a weekly target, how far each week got comes after it.
     pub fn weeks(&self, today: NaiveDate) -> Vec<(NaiveDate, String)> {
         let mark = |d: NaiveDate| {
             if self.ticked.contains(&d) {
@@ -78,7 +134,17 @@ impl Streak {
             }
         };
         let monday = today - TimeDelta::days(today.weekday().num_days_from_monday().into());
-        let week = |m: NaiveDate| (m, (0..7).map(|n| mark(m + TimeDelta::days(n))).collect::<Vec<_>>().join(" "));
+        let far = |m: NaiveDate| match self.target {
+            Some(p) if p.span == Span::Week => {
+                let n = self.ticked.iter().filter(|d| Span::Week.first(**d) == m).count();
+                format!("  {n}/{}", p.times)
+            }
+            _ => String::new(),
+        };
+        let week = |m: NaiveDate| {
+            let marks: Vec<&str> = (0..7).map(|n| mark(m + TimeDelta::days(n))).collect();
+            (m, marks.join(" ") + &far(m))
+        };
         (0..5).rev().map(|n| week(monday - TimeDelta::weeks(n))).collect()
     }
 }
@@ -102,7 +168,7 @@ impl<'a> Week<'a> {
             }
         }
         let open = notes::live(items, false).into_iter().filter(|i| !i.done);
-        let mut open: Vec<(Due, &Item)> = open.filter_map(|i| Some((i.due()?, i))).collect();
+        let mut open: Vec<(Due, &Item)> = open.filter_map(|i| Some((i.when(today)?, i))).collect();
         open.sort_by_key(|(d, _)| d.at);
         let (overdue, mut next): (Vec<_>, Vec<_>) = open.into_iter().partition(|(d, _)| d.late(now));
         next.retain(|(d, _)| (d.at.date() - today).num_days() < 7);
@@ -121,8 +187,11 @@ impl<'a> Week<'a> {
     pub fn text(&self, now: NaiveDateTime) -> String {
         let part = |title: &str, l: Vec<String>| format!("{title}\n{}", if l.is_empty() { "nothing".into() } else { l.join("\n") });
         let open = |l: &[(Due, &Item)]| {
-            let when = |d: &Due| d.words(now).trim_start_matches("overdue, ").trim_start_matches("due ").to_string();
-            l.iter().map(|(d, i)| format!("[ ] {}, {}", i.text, when(d))).collect()
+            let when = |d: &Due, i: &Item| match i.progress(now.date()) {
+                Some(p) => p.to_string(),
+                None => d.words(now).trim_start_matches("overdue, ").trim_start_matches("due ").to_string(),
+            };
+            l.iter().map(|(d, i)| format!("[ ] {}, {}", i.text, when(d, i))).collect()
         };
         [
             part("done in the last 7 days", self.done.iter().map(|d| format!("[x] {}", Week::said(d))).collect()),

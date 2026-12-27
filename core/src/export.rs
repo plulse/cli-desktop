@@ -1,4 +1,5 @@
 //! Notes and tasks as plain text, a Word document, or a table for a spreadsheet.
+use crate::due::{Due, Repeat};
 use crate::notes::{live, Item};
 
 struct Line {
@@ -7,11 +8,17 @@ struct Line {
     more: String,
 }
 
+/// When it is due. The day in the file for one with a target means nothing to anyone, unless just this one was moved.
+fn set(i: &Item) -> Option<Due> {
+    let target = matches!(i.repeat(), Some(Repeat::Target(..)));
+    i.due().filter(|_| !target || i.slot().is_some())
+}
+
 fn lines(items: &[Item], note: bool) -> Vec<Line> {
     live(items, note)
         .into_iter()
         .map(|i| {
-            let due = i.due().filter(|_| !i.done).map(|d| format!("due {}", d.to_string().replace('T', " ")));
+            let due = set(i).filter(|_| !i.done).map(|d| format!("due {}", d.to_string().replace('T', " ")));
             let more: Vec<String> = due.into_iter().chain(i.repeat().map(|r| r.words())).collect();
             Line {
                 mark: if note {
@@ -61,7 +68,7 @@ pub fn csv(items: &[Item]) -> String {
                 if note { "note" } else { "task" },
                 q(&i.text),
                 yes(i.done),
-                i.due().map_or(String::new(), |d| d.to_string().replace('T', " ")),
+                set(i).map_or(String::new(), |d| d.to_string().replace('T', " ")),
                 i.repeat().map_or(String::new(), |r| r.words()),
                 yes(i.pinned()),
                 q(&tags.join(" "))
@@ -166,13 +173,14 @@ mod tests {
         let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap().and_hms_opt(10, 0, 0).unwrap();
         let mut b = Book::default();
         b.add_task(&Plan::split("bins #home every mon 7am", now), 1);
+        b.add_task(&Plan::split("gym 5 times a week", now), 1);
         b.add(false, "=1+1 \"quoted\", <b> & more", 2);
         b.add(true, "first line\n  second\u{1} 6mm", 3);
         assert_eq!(
             text(&b.items),
-            "TASKS\n[ ] bins #home (due 2026-12-28 07:00, every week)\n[ ] =1+1 \"quoted\", <b> & more\n\nNOTES\n- first line\n    second\u{1} 6mm\n"
+            "TASKS\n[ ] bins #home (due 2026-12-28 07:00, every week)\n[ ] gym (5 times a week)\n[ ] =1+1 \"quoted\", <b> & more\n\nNOTES\n- first line\n    second\u{1} 6mm\n"
         );
-        assert_eq!(csv(&b.items), "\u{feff}kind,text,done,due,repeats,pinned,tags\r\ntask,\"bins #home\",,2026-12-28 07:00,every week,,\"#home\"\r\ntask,\"'=1+1 \"\"quoted\"\", <b> & more\",,,,,\"\"\r\nnote,\"first line\n  second\u{1} 6mm\",,,,,\"\"\r\n");
+        assert_eq!(csv(&b.items), "\u{feff}kind,text,done,due,repeats,pinned,tags\r\ntask,\"bins #home\",,2026-12-28 07:00,every week,,\"#home\"\r\ntask,\"gym\",,,5 times a week,,\"\"\r\ntask,\"'=1+1 \"\"quoted\"\", <b> & more\",,,,,\"\"\r\nnote,\"first line\n  second\u{1} 6mm\",,,,,\"\"\r\n");
         let w = word(&b.items);
         if let Some(p) = std::env::var_os("EXPORT_TO") {
             std::fs::write(p, &w).unwrap();

@@ -20,9 +20,9 @@ On KDE, open it over any program with a shortcut of your own: System Settings > 
 
 ## Use it
 
-Type `help` for every command. A task can be due or repeat: `task order plate fri 2pm`, `task bins out every mon 7am`, `task gym every mon wed fri`. A tag such as `#work` anywhere in the text groups notes and tasks. On a picked row: space ticks, `d` sets when it is due, `e` edits, `p` pins, ctrl+up and ctrl+down move it, and delete removes it. While editing, shift+enter starts a new line. ctrl+z undoes the last change.
+Type `help` for every command. A task can be due or repeat: `task order plate fri 2pm`, `task bins out every mon 7am`, `task gym every mon wed fri`. With a target, such as `task gym, 5 times a week` or `twice a month`, it can be ticked on any days and shows how far you are: `3/5 this week`. A tag such as `#work` anywhere in the text groups notes and tasks. On a picked row: space ticks, `d` sets when it is due, `e` edits, `p` pins, ctrl+up and ctrl+down move it, and delete removes it. While editing, shift+enter starts a new line. ctrl+z undoes the last change.
 
-`remind 3pm <what>` adds a task with a time, so the phone gets it too. `done week` lists what you ticked, `week` is a weekly review, and `streak gym` shows how many times in a row you did a repeating task.
+`remind 3pm <what>` adds a task with a time, so the phone gets it too. `done week` lists what you ticked, `week` is a weekly review, and `streak gym` shows how many times in a row you did a repeating task, or how many weeks in a row it reached its target.
 
 `310ub40.4 6m x4` or `100x50x3 rhs 6m` gives the weight of steel, `tap m12` the tapping drill, and `bolt m12` the spanner and clearance hole. Both know UNC and UNF: `tap 1/2 unc`.
 

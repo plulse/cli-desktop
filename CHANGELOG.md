@@ -1,3 +1,10 @@
+## 1.4.0
+
+- A repeating task can have a target: `task gym, 5 times a week`, or `twice a month`. Tick it on any days. It shows how far you are, such as `3/5 this week`, and starts again each week or month. A day counts once.
+- `streak gym` counts the weeks or months in a row that reached the target.
+- `tomorrow` also lists a repeating task that was ticked today and is due again tomorrow, as on the phone.
+- The licences of the libraries in the program are installed with it.
+
 ## 1.3.0
 
 - Steel sections: `310ub40.4 6m x4` gives the weight. Also UC, PFC, SHS, RHS, CHS, angle and flat, such as `100x50x3 rhs 6m`.

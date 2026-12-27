@@ -99,8 +99,43 @@ pub enum Repeat {
     Weekday,
     /// Two to six days of the week, but not Monday to Friday. The lowest bit is Monday.
     Chosen(u8),
+    /// A target: so many times in each week or month, on any days.
+    Target(u32, Span),
 }
-use Repeat::{Chosen, Months, Weekday, Weeks};
+use Repeat::{Chosen, Months, Target, Weekday, Weeks};
+
+/// What a target is counted in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Span {
+    Week,
+    Month,
+}
+
+impl fmt::Display for Span {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", if *self == Span::Week { "week" } else { "month" })
+    }
+}
+
+impl Span {
+    /// The first and last day of the week or month that a day is in.
+    pub fn first(self, d: NaiveDate) -> NaiveDate {
+        match self {
+            Span::Week => d - TimeDelta::days(d.weekday().num_days_from_monday().into()),
+            Span::Month => d - TimeDelta::days(d.day0().into()),
+        }
+    }
+    pub fn end(self, d: NaiveDate) -> NaiveDate {
+        match self {
+            Span::Week => self.first(d) + TimeDelta::days(6),
+            Span::Month => self.first(d) + chrono::Months::new(1) - TimeDelta::days(1),
+        }
+    }
+    /// The last day of the week or month after the one that a day is in.
+    pub fn next_end(self, d: NaiveDate) -> NaiveDate {
+        self.end(self.end(d) + TimeDelta::days(1))
+    }
+}
 
 const WEEK: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// The name of a day, as part of a pattern.
@@ -119,6 +154,9 @@ impl fmt::Display for Repeat {
             Months(n, d) => write!(f, "{n} month {d}"),
             Weekday => write!(f, "weekday"),
             Chosen(d) => write!(f, "{}", chosen(*d)),
+            // The number is a detail of its own.
+            Target(_, Span::Week) => write!(f, "1 week"),
+            Target(_, Span::Month) => write!(f, "1 month 31"),
         }
     }
 }
@@ -140,6 +178,12 @@ impl Repeat {
         })
     }
 
+    /// So many times in each week or month, if it has that many days.
+    pub fn target(times: u32, span: Span) -> Option<Self> {
+        let most = if span == Span::Week { 7 } else { 31 };
+        (1..=most).contains(&times).then_some(Target(times, span))
+    }
+
     pub fn words(&self) -> String {
         let each = |n: u32, u| if n == 1 { format!("every {u}") } else { format!("every {n} {u}s") };
         match *self {
@@ -149,6 +193,8 @@ impl Repeat {
             Months(n, _) => each(n, "month"),
             Weekday => "every weekday".into(),
             Chosen(d) => format!("every {}", chosen(d)),
+            Target(1, s) => format!("once a {s}"),
+            Target(n, s) => format!("{n} times a {s}"),
         }
     }
 
@@ -157,6 +203,8 @@ impl Repeat {
         match *self {
             Repeat::Days(n) => days(n),
             Weeks(n) => days(n * 7),
+            Target(_, Span::Week) => days(7),
+            Target(_, Span::Month) => Months(1, 31).step(t, k),
             Weekday | Chosen(_) => days(1),
             Months(n, day) => {
                 let by = chrono::Months::new(k.unsigned_abs().checked_mul(n.into())?.try_into().ok()?);
@@ -180,6 +228,9 @@ impl Repeat {
     /// When it is due again after being done. `slot` is when it was meant to be, if this one was moved: the rest
     /// keep to that. Ones that were missed are passed over.
     pub fn next(&self, due: Due, slot: Option<Due>, now: NaiveDateTime) -> Option<Due> {
+        if let Target(_, span) = self {
+            return Some(Due::day(span.next_end(now.date())));
+        }
         let from = slot.unwrap_or(due);
         let after = from.at.max(due.at);
         (1..)
@@ -343,8 +394,29 @@ impl Plan {
         }
     }
 
+    /// Splits "gym, 5 times a week". None without a target at the end.
+    fn targeted(s: &str, now: NaiveDateTime) -> Option<Self> {
+        const TIMES: [&str; 11] = ["", "once", "twice", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+        static FORM: LazyLock<Regex> = LazyLock::new(|| {
+            let count = format!("(once|twice)|([0-9]{{1,2}}|{}) ?(?:times?|days?|x)", TIMES[3..].join("|"));
+            Regex::new(&format!(
+                "(?i)^(.+?),? (?:(?:with )?(?:a )?target (?:of )?)?(?:{count})(?: in)?(?: an? | per | each | every | ?/ ?)(week|month)$"
+            ))
+            .unwrap()
+        });
+        let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let m = FORM.captures(&s)?;
+        let times = m.get(2).or(m.get(3))?.as_str().to_lowercase();
+        let times = times.parse().ok().or_else(|| TIMES.iter().position(|t| *t == times).map(|n| n as u32))?;
+        let span = if m[4].eq_ignore_ascii_case("week") { Span::Week } else { Span::Month };
+        Some(Plan::new(&m[1], Some(Due::day(span.end(now.date()))), Some(Repeat::target(times, span)?)))
+    }
+
     /// Splits "timesheet every fri 3pm". The timing has to come last, and anything unclear stays in the task.
     pub fn split(s: &str, now: NaiveDateTime) -> Self {
+        if let Some(p) = Plan::targeted(s, now) {
+            return p;
+        }
         let w: Vec<&str> = s.split_whitespace().collect();
         if let Some(i) = w.iter().rposition(|w| w.eq_ignore_ascii_case("every")) {
             let end = w[i + 1..].join(" ");
@@ -373,6 +445,9 @@ impl Plan {
 
     /// Reads a timing that is all of the text.
     pub fn typed(s: &str, now: NaiveDateTime) -> Option<Self> {
+        if let Some(p) = Plan::targeted(&format!("x {s}"), now).filter(|p| p.text == "x") {
+            return Some(p);
+        }
         if s.split_whitespace().any(|w| w.eq_ignore_ascii_case("every")) {
             return Some(Plan::split(&format!("x {s}"), now)).filter(|p| p.text == "x" && p.repeat.is_some());
         }
@@ -380,6 +455,9 @@ impl Plan {
     }
 
     pub fn words(&self, now: NaiveDateTime) -> String {
+        if let Some(r @ Target(..)) = self.repeat {
+            return r.words();
+        }
         let l: Vec<String> = [self.due.map(|d| d.words(now)), self.repeat.map(|r| r.words())].into_iter().flatten().collect();
         l.join(", ")
     }
@@ -430,6 +508,8 @@ mod tests {
             ("ring Sample tomorrow", "ring Sample|2026-12-26|"),
             ("pay due 4/3", "pay|2027-03-04|"),
             ("call at 3:30pm", "call|2026-12-25T15:30|"),
+            ("gym, 5 times a week", "gym|2026-12-27|1 week"),
+            ("call home twice a month", "call home|2026-12-31|1 month 31"),
         ] {
             assert_eq!(s(q), want, "{q}");
         }
@@ -448,9 +528,37 @@ mod tests {
             "monday",
             "fri 2pm meeting notes",
             "x every 0 months on the 1st",
+            "gym 8 times a week",
+            "gym 0 times a week",
+            "run 32 times a month",
+            "pay 5 a week",
+            "3 times a week",
+            "gym 5 times",
+            "look 5 times a day",
         ] {
             assert_eq!(s(q), format!("{q}||"));
         }
+    }
+
+    #[test]
+    fn targets() {
+        for (q, want) in [
+            ("gym, 5 times a week", "gym, 5 times a week"),
+            ("gym 5x a week", "gym, 5 times a week"),
+            ("gym 5x/week", "gym, 5 times a week"),
+            ("Gym with a target of 5 times in a week", "Gym, 5 times a week"),
+            ("gym five days per week", "gym, 5 times a week"),
+            ("gym 5 times every week", "gym, 5 times a week"),
+            ("call  home twice a month", "call home, 2 times a month"),
+            ("sauna once a week", "sauna, once a week"),
+            ("read 31 times a month", "read, 31 times a month"),
+        ] {
+            let p = Plan::split(q, now());
+            assert_eq!(format!("{}, {}", p.text, p.words(now())), want, "{q}");
+        }
+        let p = Plan::typed("3 times a week", now()).unwrap();
+        assert_eq!((p.due.unwrap().to_string().as_str(), p.repeat), ("2026-12-27", Some(Target(3, Span::Week))));
+        assert_eq!(Plan::typed("gym 3 times a week", now()), None);
     }
 
     #[test]

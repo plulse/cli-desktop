@@ -49,7 +49,7 @@ function row(item, kind, n) {
   r.dataset.kind = kind
   if (editing === item.id) {
     const due = part === 'due'
-    const hint = item.repeats ? 'move just this one, or none' : 'fri 2pm, every fri, or none'
+    const hint = item.repeats ? 'move just this one, or none' : 'fri 2pm, every fri, 3 times a week'
     const t = make('textarea', { value: due ? '' : item.text, rows: 1, spellcheck: false, placeholder: due ? hint : '', ariaLabel: due ? 'when it is due' : 'change it' })
     const fit = () => { t.style.height = 0; t.style.height = t.scrollHeight + 'px' }
     t.oninput = fit

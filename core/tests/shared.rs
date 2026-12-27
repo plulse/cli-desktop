@@ -122,6 +122,27 @@ fn streaks() {
 }
 
 #[test]
+fn targets() {
+    for c in cases("targets.json") {
+        let mut o = json!({"id": "a", "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false});
+        o.as_object_mut().unwrap().extend(c["task"].as_object().unwrap().clone());
+        let i = items(&json!([o])).remove(0);
+        let today = Due::read(c["today"].as_str().unwrap()).unwrap().at.date();
+        if c["target"] == false {
+            assert_eq!(i.progress(today), None, "{}", c["name"]);
+            continue;
+        }
+        assert_eq!(json!(i.progress(today).unwrap().to_string()), c["said"], "{}", c["name"]);
+        assert_eq!(json!(i.when(today).unwrap().to_string()), c["due"], "{}", c["name"]);
+        assert_eq!(json!(i.ticked(today)), c["ticked"], "{}", c["name"]);
+        let s = Streak::of(&i, today, no_day).unwrap();
+        assert_eq!(json!(s.words()), c["words"], "{}", c["name"]);
+        let weeks: Vec<String> = s.weeks(today).into_iter().map(|w| w.1).collect();
+        assert_eq!(json!(weeks), c["weeks"], "{}", c["name"]);
+    }
+}
+
+#[test]
 fn streaks_of_far_away_dates() {
     let today = Due::read("2027-02-05").unwrap().at.date();
     for due in ["2027-02-05", "2027-06-01", "2020-01-01", "0000-01-01", "9999-12-31"] {

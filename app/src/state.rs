@@ -19,6 +19,7 @@ task <text>, tasks
 task <text> fri 2pm         with when it is due
 task <text> every fri 2pm   to repeat it
 task <text> every mon wed   on chosen days
+task <text> 5 times a week  on any days
 note <text>, notes, note del 1
 <words>, #tag               look for them
 undo                        the last change
@@ -78,7 +79,7 @@ pub struct State {
 pub struct Row {
     id: String,
     text: String,
-    /// Shown as ticked. One that repeats is, for the rest of the day.
+    /// Shown as ticked. One that repeats is, for the rest of the day, or until next week once its target is reached.
     done: bool,
     /// Goes when the ticked ones are cleared.
     over: bool,
@@ -151,9 +152,14 @@ fn minute(t: NaiveDateTime) -> NaiveDateTime {
 fn stamp(t: NaiveDateTime) -> String {
     t.format("%a %H:%M").to_string().to_lowercase()
 }
-/// "due today 14:00", or "next tomorrow" for one that has been ticked for today.
+/// "due today 14:00", or "next tomorrow" for one that has been ticked for today, or "3/5 this week" with a target. That
+/// one says when it is due only if it can't wait or was moved.
 fn due_words(i: &Item, now: NaiveDateTime) -> Option<String> {
-    let due = i.due().filter(|_| !i.done)?;
+    let due = i.when(now.date()).filter(|_| !i.done)?;
+    if let Some(p) = i.progress(now.date()) {
+        let say = i.slot().is_some() || !i.ticked(now.date()) && due.at.date() <= now.date();
+        return Some(if say { format!("{p}, {}", due.words(now)) } else { p.to_string() });
+    }
     let p = Plan {
         text: String::new(),
         due: Some(due),
@@ -228,7 +234,7 @@ impl State {
                     over: i.done,
                     pinned: i.pinned(),
                     due: due_words(i, now),
-                    late: !i.done && i.due().is_some_and(|d| d.late(now)),
+                    late: !i.done && i.when(now.date()).is_some_and(|d| d.late(now)),
                     repeats: i.repeat().is_some(),
                     tags: notes::tags(&i.text).into_iter().collect(),
                 })
@@ -604,8 +610,9 @@ impl State {
         let day = t.date() + TimeDelta::days(tomorrow.into());
         let mut l: Vec<(Due, &Item)> = notes::live(&self.book.items, false)
             .into_iter()
-            .filter(|i| !i.ticked(t.date()))
-            .filter_map(|i| Some((i.due()?, i)))
+            // What was ticked today can be due again tomorrow.
+            .filter(|i| !i.done && (tomorrow || !i.ticked(t.date())))
+            .filter_map(|i| Some((i.when(t.date())?, i)))
             .filter(|(d, _)| d.at.date() == day || !tomorrow && d.at.date() < day)
             .collect();
         l.sort_by_key(|(d, _)| d.at);
@@ -620,7 +627,7 @@ impl State {
             } else {
                 "due".into()
             };
-            format!("[ ] {}  {when}", i.text)
+            format!("[ ] {}  {when}", i.short(t.date()))
         };
         say(format!("{word}\n{}", l.iter().map(line).collect::<Vec<_>>().join("\n")))
     }
@@ -642,14 +649,14 @@ impl State {
             ([], _) => warn(format!("No repeating task has {words}.")),
             ([(text, every, s)], _) => {
                 let mut lines = vec![format!("{text}, {every}"), s.words()];
-                if s.best > 0 {
+                if !s.none() {
                     lines.push("        m t w t f s s".into());
                     lines.extend(
                         s.weeks(today)
                             .iter()
                             .map(|(d, w)| format!("{:>6}  {w}", d.format("%-d %b").to_string().to_lowercase())),
                     );
-                    lines.push("x done, - missed, o still to do".into());
+                    lines.push(s.key().into());
                 }
                 say(lines.join("\n"))
             }
@@ -725,7 +732,7 @@ impl State {
             let clear = text.trim().is_empty() || text.trim().eq_ignore_ascii_case("none");
             let p = Plan::typed(text, t);
             if p.is_none() && !clear {
-                return (false, "Try fri 2pm, every fri or none.".into());
+                return (false, "Try fri 2pm, every fri, 3 times a week or none.".into());
             }
             let p = if clear { None } else { p };
             return (self.edit_book(|b, now| b.plan(id, p.as_ref(), now)), String::new());
@@ -741,11 +748,11 @@ impl State {
             _ => false,
         });
         let i = self.book.items.iter().find(|i| i.id == id && what == "tick");
-        let next = i.filter(|i| i.repeat().is_some() && !i.done && i.resting(t.date())).and_then(Item::due);
-        (
-            done,
-            next.map_or(String::new(), |d| format!("done, next {}", d.words(t).trim_start_matches("due "))),
-        )
+        let next = i.filter(|i| !i.done && i.resting(t.date())).and_then(|i| match i.progress(t.date()) {
+            Some(p) => Some(p.to_string()),
+            None => Some(format!("next {}", i.due()?.words(t).trim_start_matches("due "))),
+        });
+        (done, next.map_or(String::new(), |n| format!("done, {n}")))
     }
 
     /// Whatever has come due since the last time. One that was missed while the computer was off comes up now.
@@ -792,11 +799,12 @@ impl State {
     /// A button on a notification. If the task has changed since, for example on the phone, it is left alone.
     pub fn pressed(&mut self, id: &str, due: &str, what: &str) {
         let same = |i: &Item| i.id == id && !i.gone && !i.done && i.due().is_some_and(|d| d.to_string() == due);
-        if !self.book.items.iter().any(same) {
-            return;
-        }
+        let Some(i) = self.book.items.iter().find(|i| same(i)) else { return };
         if what == "done" {
-            self.change("tick", id, "");
+            // One with a target may have been ticked today already, and ticking it again would take that back.
+            if !i.resting(here().date()) {
+                self.change("tick", id, "");
+            }
         } else if what == "later" {
             let at = here() + TimeDelta::hours(1);
             let p = Plan {
@@ -1020,6 +1028,55 @@ mod tests {
         assert_eq!(d.0.run("streak").text, "gym: 4 in a row\ngym bag wash: not ticked yet");
         assert_eq!(d.0.run("streak bag").text, "gym bag wash, every week\nnot ticked yet");
         assert!(d.0.run("streak Gym").text.starts_with("gym, every day"), "the whole name wins");
+    }
+
+    #[test]
+    fn targets() {
+        let mut d = desk("targets");
+        let t = here();
+        assert_eq!(d.0.run("task gym, 5 times a week").text, "task added: gym, 5 times a week");
+        assert_eq!(d.0.preview("task x twice a month"), Some(("2 times a month".into(), false)));
+        let id = d.0.book.items[0].id.clone();
+        let due = |d: &Desk| d.0.view().tasks.iter().find(|t| t.text == "gym").unwrap().due.clone().unwrap();
+        assert!(due(&d).starts_with("0/5 this week"));
+        assert_eq!(d.0.change("tick", &id, ""), (true, "done, 1/5 this week".into()));
+        let v = d.0.view();
+        assert!(v.tasks[0].done && !v.tasks[0].over && !v.tasks[0].late && due(&d) == "1/5 this week");
+        assert_eq!(d.0.change("tick", &id, ""), (true, String::new()));
+        assert!(due(&d).starts_with("0/5 this week"));
+
+        // Two of the last four weeks fell short.
+        let monday = t - TimeDelta::days(t.weekday().num_days_from_monday().into());
+        for (week, days) in [(4, 5), (3, 4), (2, 5), (1, 6)] {
+            for n in 0..days {
+                assert!(d.0.edit_book(|b, now| b.tick(&id, now, monday - TimeDelta::weeks(week) + TimeDelta::days(n))));
+            }
+        }
+        let s = d.0.run("streak gym").text;
+        assert!(
+            s.starts_with("gym, 5 times a week\n2 weeks in a row, best 2, 0/5 this week\n        m t w t f s s\n"),
+            "{s}"
+        );
+        assert!(s.contains("  x x x x . . .  4/5\n") && s.ends_with("  0/5\nx done"), "{s}");
+        d.0.run("task sauna once a week");
+        assert_eq!(d.0.run("streak").text, "gym: 2 weeks in a row\nsauna: not ticked yet");
+        let week = d.0.run("week").text;
+        assert!(week.contains("overdue\nnothing\n") && week.contains("\n[ ] gym, 0/5 this week"), "{week}");
+
+        // Every day of the week can't be put off, whatever day it is.
+        assert!(d.0.change("due", &id, "7 times a week").0);
+        d.0.change("tick", &id, "");
+        assert!(!d.0.run("today").text.contains("gym"));
+        let sunday = t.weekday().num_days_from_monday() == 6;
+        assert_eq!(d.0.run("tomorrow").text.contains("[ ] gym "), sunday || t.weekday().num_days_from_monday() == 0);
+
+        // Just this one at a time of its own. A notification for it can't untick it.
+        assert!(d.0.change("due", &id, "tomorrow 6am").0);
+        assert!(due(&d).ends_with("/7 this week, due tomorrow 06:00"), "{}", due(&d));
+        let at = d.0.book.items[0].due().unwrap().to_string();
+        d.0.pressed(&id, &at, "done");
+        assert!(d.0.view().tasks.iter().any(|t| t.text == "gym" && t.done));
+        assert!(d.0.change("due", &id, "every day").0 && due(&d) == "due today, every day");
     }
 
     #[test]

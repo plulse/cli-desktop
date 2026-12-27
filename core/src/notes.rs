@@ -1,16 +1,19 @@
 //! Notes and tasks, and how two copies of them are joined. notes-format/README.md has the rules.
-use crate::due::{Due, Plan, Repeat};
-use chrono::{NaiveDate, NaiveDateTime};
+use crate::due::{Due, Plan, Repeat, Span};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use regex::Regex;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::sync::LazyLock;
 
 /// Deletions are remembered for this long, in milliseconds.
 pub const YEAR: i64 = 366 * 24 * 60 * 60 * 1000;
 /// How many of the days it was ticked are written down for a task.
 pub const MOST: usize = 100;
+/// The same with a target, where 100 can be as little as 14 weeks.
+pub const MANY: usize = 400;
 const KNOWN: [&str; 7] = ["id", "kind", "text", "done", "made", "changed", "deleted"];
 static OURS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*\{\s*"app"\s*:\s*"cli-notes""#).unwrap());
 
@@ -46,8 +49,19 @@ impl Item {
     }
     /// It needs a day to count from.
     pub fn repeat(&self) -> Option<Repeat> {
-        self.due()?;
-        Repeat::read(self.detail("repeat")?.as_str()?)
+        let due = self.due()?;
+        let r = Repeat::read(self.detail("repeat")?.as_str()?)?;
+        Some(self.target(r, self.slot().unwrap_or(due)).unwrap_or(r))
+    }
+    /// An app that doesn't know targets leaves one behind when it changes how a task repeats. That one doesn't count.
+    fn target(&self, r: Repeat, end: Due) -> Option<Repeat> {
+        let span = match r {
+            Repeat::Weeks(1) => Span::Week,
+            Repeat::Months(1, 31) => Span::Month,
+            _ => return None,
+        };
+        let times = self.detail("target")?.as_u64()?.try_into().ok()?;
+        Repeat::target(times, span).filter(|_| end == Due::day(span.end(end.at.date())))
     }
     /// When a repeating one was meant to be, if just this one was moved.
     pub fn slot(&self) -> Option<Due> {
@@ -65,10 +79,43 @@ impl Item {
     }
     /// A repeating one that was ticked today stays ticked until tomorrow, unless it has caught up only as far as today.
     pub fn resting(&self, today: NaiveDate) -> bool {
+        if let Some(Repeat::Target(..)) = self.repeat() {
+            return self.known().contains(&today);
+        }
         self.repeat().is_some() && self.last().is_some_and(|l| l.0 == today) && self.due().is_some_and(|d| d.at.date() > today)
     }
+    /// With a target it also stays ticked for the rest of the week or month once that is reached.
     pub fn ticked(&self, today: NaiveDate) -> bool {
-        self.done || self.resting(today)
+        self.done || self.resting(today) || self.progress(today).is_some_and(|p| p.done >= p.times)
+    }
+
+    /// How far one with a target is in this week or month.
+    pub fn progress(&self, today: NaiveDate) -> Option<Progress> {
+        let Some(Repeat::Target(times, span)) = self.repeat() else { return None };
+        let days: BTreeSet<NaiveDate> = self.known().into_iter().collect();
+        let done = days.range(span.first(today).min(today)..=today).count() as u32;
+        Some(Progress { done, times, span })
+    }
+    /// When it is due, as shown today. With a target that is the first day that can't be skipped any more, or in the
+    /// next week or month once it is reached or out of reach, unless just this one was moved.
+    pub fn when(&self, today: NaiveDate) -> Option<Due> {
+        let Some(p) = self.progress(today).filter(|_| self.slot().is_none()) else {
+            return self.due();
+        };
+        let days = |n: u32| TimeDelta::days(n.into());
+        let from = today + days(self.resting(today).into());
+        let this = (p.done < p.times).then(|| p.span.end(today) - days(p.times.saturating_sub(p.done + 1)));
+        let day = this.filter(|d| *d >= from).unwrap_or_else(|| {
+            // A month can have fewer days than the target.
+            let end = p.span.next_end(today);
+            (end - days(p.times - 1)).max(p.span.first(end))
+        });
+        Some(Due::day(day))
+    }
+    /// Its words for a short list, with how far it is.
+    pub fn short(&self, today: NaiveDate) -> String {
+        let p = self.progress(today).map_or(String::new(), |p| format!(" {}/{}", p.done, p.times));
+        format!("{}{p}", self.text)
     }
 
     /// The days it was ticked, oldest first, as far as they are written down.
@@ -77,18 +124,22 @@ impl Item {
         let l = self.detail("finished").and_then(Value::as_array);
         l.and_then(|l| l.iter().map(day).collect()).unwrap_or_default()
     }
-    /// The same, with what an app that doesn't write them down leaves to go by. `day_of` is the day here at some time.
+    /// The same for a repeating one, with the last if an app that doesn't write them down ticked it.
+    fn known(&self) -> Vec<NaiveDate> {
+        let mut l = self.finished();
+        l.extend(self.last().map(|last| last.0).filter(|d| !l.contains(d)));
+        l.sort();
+        l
+    }
+    /// The days that any task was ticked, as far as can be told. `day_of` is the day here at some time.
     pub fn days(&self, day_of: impl Fn(i64) -> NaiveDate) -> Vec<NaiveDate> {
         if self.note {
             return vec![];
         }
-        let mut l = self.finished();
-        let last = self.last().filter(|_| self.repeat().is_some()).map(|l| l.0);
-        let changed = (self.done && l.is_empty()).then(|| day_of(self.changed));
-        for d in last.into_iter().chain(changed) {
-            if !l.contains(&d) {
-                l.push(d);
-            }
+        let none = self.done && self.finished().is_empty();
+        let mut l = if self.repeat().is_some() { self.known() } else { self.finished() };
+        if let Some(d) = none.then(|| day_of(self.changed)).filter(|d| !l.contains(d)) {
+            l.push(d);
         }
         l.sort();
         l
@@ -101,21 +152,36 @@ impl Item {
             Some(&self.text)
         }
     }
-    fn set_finished(&mut self, l: &[NaiveDate]) {
-        let l: Vec<Value> = l[l.len().saturating_sub(MOST)..].iter().map(|d| d.to_string().into()).collect();
+    /// How many days are kept.
+    fn most(&self) -> usize {
+        match self.repeat() {
+            Some(Repeat::Target(..)) => MANY,
+            _ => MOST,
+        }
+    }
+    fn set_finished(&mut self, l: &[NaiveDate], most: usize) {
+        let l: Vec<Value> = l[l.len().saturating_sub(most)..].iter().map(|d| d.to_string().into()).collect();
         self.set("finished", (!l.is_empty()).then(|| l.into()));
     }
     fn finish(&mut self, day: NaiveDate) {
         let mut l = self.finished();
         l.push(day);
-        self.set_finished(&l);
+        self.set_finished(&l, self.most());
     }
     /// Takes back the latest, or only if it was on that day.
     fn unfinish(&mut self, day: Option<NaiveDate>) {
         let mut l = self.finished();
         if l.last().is_some_and(|d| day.is_none_or(|day| *d == day)) {
             l.pop();
-            self.set_finished(&l);
+            self.set_finished(&l, l.len());
+        }
+    }
+    /// Takes back a day whole, also if it is there twice.
+    fn unfinish_all(&mut self, day: NaiveDate) {
+        let mut l = self.finished();
+        if l.contains(&day) {
+            l.retain(|d| *d != day);
+            self.set_finished(&l, l.len());
         }
     }
 
@@ -130,6 +196,8 @@ impl Item {
     fn time(&mut self, due: Option<Due>, repeat: Option<Repeat>, slot: Option<Due>) {
         self.set("due", due.map(|d| d.to_string().into()));
         self.set("repeat", repeat.map(|r| r.to_string().into()));
+        let target = if let Some(Repeat::Target(n, _)) = repeat { Some(n.into()) } else { None };
+        self.set("target", target);
         self.set("slot", slot.map(|d| d.to_string().into()));
         self.set("last", None);
     }
@@ -150,6 +218,20 @@ impl Item {
         }
         s.push('}');
         s
+    }
+}
+
+/// How many days of a week or month a task was ticked, out of its target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub done: u32,
+    pub times: u32,
+    pub span: Span,
+}
+
+impl fmt::Display for Progress {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/{} this {}", self.done, self.times, self.span)
     }
 }
 
@@ -460,7 +542,7 @@ impl Book {
         let Some(i) = self.get(id).filter(|i| !i.note) else {
             return false;
         };
-        let what = if i.ticked(at.date()) { "unticked task" } else { "ticked task" };
+        let what = if i.done || i.resting(at.date()) { "unticked task" } else { "ticked task" };
         let (Some(due), Some(repeat), false) = (i.due(), i.repeat(), i.done) else {
             return self.change(what, &[id], now, |i| {
                 i.done = !i.done;
@@ -471,6 +553,16 @@ impl Book {
                 }
             });
         };
+        if let (Repeat::Target(_, span), true) = (repeat, i.resting(at.date())) {
+            let (due, slot) = match i.last() {
+                Some((day, due, slot)) if day == at.date() => (due, slot),
+                _ => (Due::day(span.end(at.date())), None),
+            };
+            return self.change(what, &[id], now, |i| {
+                i.time(Some(due), Some(repeat), slot);
+                i.unfinish_all(at.date());
+            });
+        }
         if let Some((_, due, slot)) = i.last().filter(|_| i.resting(at.date())) {
             return self.change(what, &[id], now, |i| {
                 i.time(Some(due), Some(repeat), slot);
@@ -538,10 +630,10 @@ impl Book {
     pub fn clear_ticked(&mut self, now: i64, day_of: impl Fn(i64) -> NaiveDate) -> bool {
         let ids: Vec<String> = live(&self.items, false).iter().filter(|i| i.done).map(|i| i.id.clone()).collect();
         self.change("cleared ticked tasks", &ids.iter().map(String::as_str).collect::<Vec<_>>(), now, |i| {
-            let (days, was) = (i.days(&day_of), std::mem::take(&mut i.text));
+            let (days, most, was) = (i.days(&day_of), i.most(), std::mem::take(&mut i.text));
             wipe(i);
             i.set("was", Some(was.into()));
-            i.set_finished(&days);
+            i.set_finished(&days, most);
         })
     }
 

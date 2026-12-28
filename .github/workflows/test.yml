@@ -18,8 +18,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -50,7 +50,7 @@ jobs:
         run: ./app/tests/windows.ps1
         shell: pwsh
       - if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-pictures
           path: shots
@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: packaging/format-check.sh
   arch:
     runs-on: ubuntu-24.04
@@ -66,13 +66,13 @@ jobs:
     timeout-minutes: 40
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk-layer-shell namcap desktop-file-utils sway swaybg grim wtype python-pillow
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: desktop-file-validate packaging/cli-desktop.desktop
       # Libraries built for other versions of these must not be used again, and Arch changes them at any time.
       - id: arch
         run: echo "has=$(pacman -Q rust gcc glibc webkit2gtk-4.1 gtk3 gtk-layer-shell | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       # Only the libraries are kept. Our own code is newer after each checkout, so it is always built again.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: target
           key: arch-${{ steps.arch.outputs.has }}-${{ hashFiles('Cargo.lock') }}
@@ -85,7 +85,7 @@ jobs:
           namcap dist/*.pkg.tar.zst || true
           packaging/arch-check.sh /tmp/throwaway.asc
           timeout 90 dbus-run-session app/tests/arch.sh 2>/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: arch-package
           path: dist/*.pkg.tar.zst

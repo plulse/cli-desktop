@@ -52,6 +52,8 @@ pub enum Cmd {
     Done(&'static str),
     /// How often a repeating task was done in a row. Empty for all of them.
     Streak(String),
+    /// Marks a task as done on an earlier day. Empty to choose what.
+    Did(String),
     /// The weekly review.
     Week,
     /// What is due today, or tomorrow.
@@ -104,6 +106,7 @@ pub fn parse(raw: &str) -> Cmd {
         ("tap", true) => return Cmd::Usage(TAP),
         ("bolt", true) => return Cmd::Usage(BOLT),
         ("streak", _) => return Cmd::Streak(rest.into()),
+        ("did", _) => return Cmd::Did(rest.into()),
         ("week", true) => return Cmd::Week,
         ("transparency", true) => return Cmd::Usage(TRANSPARENCY),
         ("brightness", true) => return Cmd::Usage(BRIGHTNESS),
@@ -318,6 +321,8 @@ mod tests {
         assert_eq!(parse("2400x1200x6"), Cmd::Find("2400x1200x6".into()));
         assert_eq!(parse("streak"), Cmd::Streak("".into()));
         assert_eq!(parse("Streak Gym"), Cmd::Streak("Gym".into()));
+        assert_eq!(parse("did"), Cmd::Did("".into()));
+        assert_eq!(parse("Did gym fri"), Cmd::Did("gym fri".into()));
         assert_eq!(parse("week"), Cmd::Week);
         assert_eq!(parse("week off"), Cmd::Find("week off".into()));
         assert_eq!(parse("transparency 60%"), Cmd::Transparency(60));

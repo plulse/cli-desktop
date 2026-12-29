@@ -6,10 +6,11 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeDelta, Tim
 use cli_core::cmd::{self, Cmd};
 use cli_core::due::{Due, Plan};
 use cli_core::notes::{self, Book, Item};
+use cli_core::past;
 use cli_core::streak::{Streak, Week};
 use cli_core::sync::{State as Saved, Store, Sync};
 use cli_core::when;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,6 +27,8 @@ undo                        the last change
 today, tomorrow             what is due
 remind 3pm <what>, reminders
 done, done week             what you ticked
+did gym yesterday           if you forgot to tick it, also did gym fri
+did, did gym                choose what, or which day
 week                        weekly review: done, overdue, next
 streak, streak gym          how many in a row
 timer 10, timer off
@@ -89,6 +92,27 @@ pub struct Row {
     late: bool,
     repeats: bool,
     tags: Vec<String>,
+    /// The days it was ticked, as far back as can be marked.
+    days: Vec<String>,
+}
+
+/// A day that a task can be marked for, if that was forgotten.
+#[derive(Serialize)]
+pub struct Day {
+    day: String,
+    /// "fri 25"
+    name: String,
+    /// "yesterday", or "fri 25 dec"
+    words: String,
+}
+
+/// What the tasks box should offer, to choose what was done or on which day.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Pick {
+    /// None to ask which day.
+    day: Option<String>,
+    words: String,
+    ids: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -104,6 +128,8 @@ pub struct View {
     settings: Settings,
     file: Option<String>,
     tags: Vec<String>,
+    /// The seven days before today, oldest first.
+    past: Vec<Day>,
     update: Option<String>,
     version: &'static str,
 }
@@ -112,8 +138,10 @@ pub struct View {
 pub struct Reply {
     pub text: String,
     pub warn: bool,
-    /// What the main window should show: tasks, notes, options, help, or find.
+    /// What the main window should show: tasks, notes, options, help, find, or did.
     pub show: Option<&'static str>,
+    /// For did.
+    pub pick: Option<Pick>,
     /// Notes or tasks were changed, so the quick prompt has done its job.
     pub done: bool,
     pub quit: bool,
@@ -237,6 +265,10 @@ impl State {
                     late: !i.done && i.when(now.date()).is_some_and(|d| d.late(now)),
                     repeats: i.repeat().is_some(),
                     tags: notes::tags(&i.text).into_iter().collect(),
+                    days: {
+                        let l = i.days(|at| local(at).date()).into_iter();
+                        l.filter(|d| (now.date() - *d).num_days() < 100).map(|d| d.to_string()).collect()
+                    },
                 })
                 .collect::<Vec<_>>()
         };
@@ -260,6 +292,17 @@ impl State {
                 let l = self.book.items.iter().filter(|i| !i.gone && !i.done);
                 let l: BTreeSet<String> = l.flat_map(|i| notes::tags(&i.text)).collect();
                 l.into_iter().collect()
+            },
+            past: {
+                let day = |n| {
+                    let d = now.date() - TimeDelta::days(n);
+                    Day {
+                        day: d.to_string(),
+                        name: d.format("%a %-d").to_string().to_lowercase(),
+                        words: past::words(d, now.date()),
+                    }
+                };
+                (1..=7).rev().map(day).collect()
             },
             update: self.update.clone(),
             version: env!("CARGO_PKG_VERSION"),
@@ -428,6 +471,7 @@ impl State {
                 say(all.iter().map(day).collect::<Vec<_>>().join("\n"))
             }
             Cmd::Streak(s) => self.streak(&s),
+            Cmd::Did(s) => self.did(&s),
             Cmd::Week => {
                 let t = here();
                 say(Week::of(&self.book.items, t, |at| local(at).date()).text(t))
@@ -583,6 +627,7 @@ impl State {
         let answer = matches!(cmd, Cmd::Say(_) | Cmd::Sum(_));
         let text = match cmd {
             Cmd::Task(t) => Some(Plan::split(&t, here()).words(here())).filter(|w| !w.is_empty()),
+            Cmd::Did(s) => past::split(&s, here().date()).1.map(|d| past::words(d, here().date())),
             Cmd::Open(s) => self.target(&s).map(|t| format!("open {}", t.words())),
             Cmd::RunRoutine(w) => Some(format!("runs: {}", self.steps(&w))),
             Cmd::Say(_) | Cmd::Sum(_) => cmd::preview(q),
@@ -664,6 +709,62 @@ impl State {
         }
     }
 
+    /// Marks what was done on an earlier day and forgotten. Without a day it asks which, and without a task it offers all.
+    fn did(&mut self, s: &str) -> Reply {
+        let today = here().date();
+        let (what, day) = past::split(s, today);
+        let day = if what.is_empty() { day.or(today.pred_opt()) } else { day };
+        let days = |i: &Item| i.days(|at| local(at).date());
+        let all = notes::live(&self.book.items, false);
+        let l: Vec<&Item> = if what.is_empty() {
+            all.into_iter().filter(|i| !i.done || day.is_some_and(|d| days(i).contains(&d))).collect()
+        } else {
+            let named = |open: bool| {
+                let mut l: Vec<&Item> = all.iter().copied().filter(|i| !(open && i.done) && notes::matches(&i.text, &what)).collect();
+                let whole = |i: &Item| i.text.to_lowercase() == what.to_lowercase();
+                if l.iter().any(|i| whole(i)) {
+                    l.retain(|i| whole(i));
+                }
+                l
+            };
+            // One that was ticked for good is only looked for if nothing else fits.
+            Some(named(true)).filter(|l| !l.is_empty()).unwrap_or_else(|| named(false))
+        };
+        if l.is_empty() {
+            return say(if what.is_empty() {
+                "No tasks to mark.".into()
+            } else {
+                format!("No task has {what}.")
+            });
+        }
+        if let ([i], Some(day), false) = (&l[..], day, what.is_empty()) {
+            let (id, text, on) = (i.id.clone(), i.text.clone(), past::words(day, today));
+            if days(i).contains(&day) || day == today && i.ticked(today) {
+                return say(format!("{text} is already marked as done {on}."));
+            }
+            self.change("did", &id, &day.to_string());
+            let i = self.book.items.iter().find(|i| i.id == id);
+            let far = i.and_then(|i| i.progress(today)).map_or(String::new(), |p| format!(", {p}"));
+            return Reply {
+                done: true,
+                ..say(format!("{text} done {on}{far}"))
+            };
+        }
+        if !self.settings.columns.iter().flatten().any(|b| b == "tasks") {
+            return warn("The tasks box is off, and that is where to choose. Type box tasks on.");
+        }
+        let words = day.map_or(String::new(), |d| past::words(d, today));
+        let ids = l.iter().map(|i| i.id.clone()).collect();
+        Reply {
+            pick: Some(Pick {
+                day: day.map(|d| d.to_string()),
+                words,
+                ids,
+            }),
+            ..show("did")
+        }
+    }
+
     fn steps(&self, w: &str) -> String {
         let l = self.settings.routines.get(w).cloned().unwrap_or_default();
         l.join(if l.iter().any(|s| s.contains(',')) { "; " } else { ", " })
@@ -720,6 +821,7 @@ impl State {
             all.warn |= r.warn;
             all.quit |= r.quit;
             all.show = r.show.or(all.show);
+            all.pick = r.pick.or(all.pick);
             all.acts.extend(r.acts);
         }
         all
@@ -736,6 +838,20 @@ impl State {
             }
             let p = if clear { None } else { p };
             return (self.edit_book(|b, now| b.plan(id, p.as_ref(), now)), String::new());
+        }
+        if what == "did" {
+            // Later days can't be marked, and today is ticked as usual.
+            let Some(day) = text.parse::<NaiveDate>().ok().filter(|d| *d <= t.date()) else {
+                return (false, String::new());
+            };
+            let done = self.edit_book(|b, now| {
+                if day == t.date() {
+                    b.tick(id, now, t)
+                } else {
+                    b.mark(id, day, now, |at| local(at).date())
+                }
+            });
+            return (done, String::new());
         }
         let done = self.edit_book(|b, now| match what {
             "tick" => b.tick(id, now, t),
@@ -1077,6 +1193,64 @@ mod tests {
         d.0.pressed(&id, &at, "done");
         assert!(d.0.view().tasks.iter().any(|t| t.text == "gym" && t.done));
         assert!(d.0.change("due", &id, "every day").0 && due(&d) == "due today, every day");
+    }
+
+    #[test]
+    fn earlier_days() {
+        let mut d = desk("earlier");
+        let today = here().date();
+        let ago = |n| (today - TimeDelta::days(n)).to_string();
+        assert_eq!(d.0.run("did").text, "No tasks to mark.");
+        let p = Plan {
+            text: "sweep".into(),
+            due: Some(Due::day(today - TimeDelta::days(1))),
+            repeat: Some(cli_core::due::Repeat::Days(1)),
+        };
+        d.0.edit_book(|b, now| b.add_task(&p, now));
+        let sweep = d.0.book.items[0].id.clone();
+        let due = |d: &Desk| d.0.book.items[0].due().unwrap().to_string();
+        assert_eq!(d.0.run("did swim yesterday").text, "No task has swim.");
+        assert_eq!(d.0.preview("did sweep yesterday"), Some(("yesterday".into(), false)));
+        let r = d.0.run("did sweep yesterday");
+        assert!((r.text.as_str(), r.done) == ("sweep done yesterday", true) && due(&d) == ago(0));
+        assert_eq!(d.0.run("did sweep yesterday").text, "sweep is already marked as done yesterday.");
+        assert!(d.0.run("done yesterday").text.ends_with("\n[x] sweep"));
+        assert_eq!(d.0.run("undo").text, "undone: marked a task for an earlier day");
+        assert!(due(&d) == ago(1) && d.0.run("done yesterday").text.starts_with("Nothing"));
+
+        // Which day, and the same day a second time takes it away.
+        let r = d.0.run("did sweep");
+        let (pick, ids) = (r.pick.unwrap(), vec![sweep.clone()]);
+        assert_eq!((r.show, pick.day, pick.ids), (Some("did"), None, ids));
+        let v = d.0.view();
+        assert_eq!(
+            v.past.iter().map(|p| p.day.clone()).collect::<Vec<_>>(),
+            (1..=7).rev().map(ago).collect::<Vec<_>>()
+        );
+        assert!(d.0.change("did", &sweep, &v.past[6].day).0 && d.0.view().tasks[0].days == [ago(1)]);
+        assert!(d.0.change("did", &sweep, &ago(1)).0 && d.0.view().tasks[0].days.is_empty());
+        assert!(
+            !d.0.change("did", &sweep, &ago(-1)).0 && !d.0.change("did", &sweep, "soon").0,
+            "not for later days"
+        );
+
+        // What was done on a day. One that was ticked for good is in the list only if that was the day.
+        d.0.run("task sweep shed");
+        d.0.run("task order plate");
+        let shed = d.0.book.items[1].id.clone();
+        d.0.change("tick", &shed, "");
+        let pick = |d: &mut Desk, q: &str| d.0.run(q).pick.map(|p| (p.day.unwrap(), p.words, p.ids.len()));
+        assert_eq!(pick(&mut d, "did"), Some((ago(1), "yesterday".into(), 2)));
+        assert_eq!(pick(&mut d, "did today"), Some((ago(0), "today".into(), 3)));
+        assert_eq!(d.0.run("did she yesterday").text, "sweep shed done yesterday", "moved from today");
+        assert_eq!(pick(&mut d, "did"), Some((ago(1), "yesterday".into(), 3)));
+        assert_eq!(d.0.run("did swe today").text, "sweep done today", "the one still open");
+        d.0.run("task order bolts");
+        assert_eq!(pick(&mut d, "did order 3 days ago").unwrap().2, 2);
+        d.0.run("task gym, 5 times a week");
+        assert_eq!(d.0.run("did gym today").text, "gym done today, 1/5 this week");
+        d.0.run("box tasks off");
+        assert!(d.0.run("did").warn);
     }
 
     #[test]

@@ -52,6 +52,9 @@ input, textarea { user-select: text; caret-color: var(--fg); width: 100%; }
 .row.on, .button.on { background: var(--dark); color: var(--hi); }
 .tools button:hover { color: var(--hi); }
 .row textarea { resize: none; display: block; overflow: hidden; color: var(--hi); }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: .3rem; margin-top: .3rem; font-size: .85rem; text-align: center; }
+.days .button { outline: 0; padding: .1rem 0; white-space: pre; color: var(--dim); }
+.days .button.ticked, .days .button.on { color: var(--hi); }
 .empty { padding: .2rem .5rem; color: var(--dim); }
 #time { font-size: 3rem; font-weight: 700; line-height: 1.1; }
 .clock { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; padding: .9rem .8rem .5rem; }

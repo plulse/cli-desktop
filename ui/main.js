@@ -3,7 +3,9 @@ const prompt = $('in')
 const columns = document.querySelectorAll('.column')
 let view
 let editing = null // the id of the note or task being changed
-let part = 'edit' // what is being changed: edit for its words, or due
+let part = 'edit' // what is being changed: edit for its words, due, or did for the days before today
+let day = 6 // the one of those that has the keyboard
+let choosing = null // what was done on some day is being chosen, from these tasks only
 let after = null // the row to go to once the list is drawn again
 let latest = 0
 
@@ -47,6 +49,16 @@ function row(item, kind, n) {
   const r = make('div', { className: 'row' + (item.done ? ' done' : ''), tabIndex: -1 })
   r.dataset.id = item.id
   r.dataset.kind = kind
+  if (editing === item.id && part === 'did') {
+    r.append(make('span', { textContent: mark(item) }), make('div', { className: 'text' }, words(item), make('div', { className: 'due', textContent: 'done on, for a day you forgot to tick:' }),
+      make('div', { className: 'days' }, ...view.past.map((d, i) => {
+        const on = item.days.includes(d.day)
+        const b = make('div', { className: 'button' + (on ? ' ticked' : ''), tabIndex: -1, role: 'button', ariaLabel: `${on ? 'done' : 'not done'} ${d.words}`, textContent: `${on ? '[x]' : '[ ]'}\n${d.name}` })
+        b.onclick = () => { day = i; act(r, 'did', d.day) }
+        return b
+      }))))
+    return r
+  }
   if (editing === item.id) {
     const due = part === 'due'
     const hint = item.repeats ? 'move just this one, or none' : 'fri 2pm, every fri, 3 times a week'
@@ -64,8 +76,15 @@ function row(item, kind, n) {
     setTimeout(() => { fit(); t.focus(); t.setSelectionRange(t.value.length, t.value.length) })
     return r
   }
+  if (choosing && kind === 'tasks') {
+    const done = choosing.day ? item.days.includes(choosing.day) : item.done
+    r.classList.toggle('done', done)
+    r.append(make('span', { textContent: mark({ done }) }), words(item))
+    r.onclick = () => choose(r)
+    return r
+  }
   r.append(make('span', { textContent: kind === 'tasks' ? mark(item) : `${n}.` }), words(item),
-    make('div', { className: 'tools' }, ...[...(kind === 'tasks' ? [['due', 'due', () => edit(item.id, 'due')]] : []), [item.pinned ? 'unpin' : 'pin', 'pin', () => act(r, 'pin')], ['x', 'delete', () => act(r, 'delete')]]
+    make('div', { className: 'tools' }, ...[...(kind === 'tasks' ? [['due', 'due', () => edit(item.id, 'due')], ['did', 'done on an earlier day', () => edit(item.id, 'did')]] : []), [item.pinned ? 'unpin' : 'pin', 'pin', () => act(r, 'pin')], ['x', 'delete', () => act(r, 'delete')]]
       .map(([textContent, ariaLabel, f]) => make('button', { textContent, ariaLabel, tabIndex: -1, onclick: e => { e.stopPropagation(); f() } }))))
   r.onclick = () => (kind === 'tasks' ? act(r, 'tick') : edit(item.id))
   r.oncontextmenu = e => { e.preventDefault(); edit(item.id) }
@@ -82,24 +101,29 @@ function draw() {
     if (want.length !== columns[i].children.length || want.some((b, k) => columns[i].children[k] !== b)) columns[i].replaceChildren(...want)
   })
   status()
-  if (editing) return // a change from the phone must not take away what is being typed
+  if (editing && part !== 'did') return // a change from the phone must not take away what is being typed
 
+  // After midnight, yesterday is another day.
+  if (choosing && choosing.last !== view.past[6].day) choosing = null
   const q = searching()
   $('tags').hidden = !view.tags.length
   $('tags').replaceChildren(...view.tags.map(t => make('button', { textContent: t, tabIndex: -1, className: q.toLowerCase() === t ? 'on' : '', onclick: () => { prompt.value = q.toLowerCase() === t ? '' : t; prompt.focus(); prompt.oninput() } })))
   const at = document.activeElement?.closest?.('.row')
   const keep = after ?? (at && { id: at.dataset.id, kind: at.dataset.kind, n: [...at.parentElement.children].indexOf(at) })
+  const at_day = document.activeElement?.closest?.('.days')
   after = null
   for (const kind of ['tasks', 'notes']) {
     const all = view[kind]
-    const l = all.map((t, i) => [t, i + 1]).filter(([t]) => !q || found(t, q))
+    const some = kind === 'tasks' && choosing
+    const l = some ? choosing.ids.map(id => all.find(t => t.id === id)).filter(Boolean).map(t => [t, 0]) : all.map((t, i) => [t, i + 1]).filter(([t]) => !q || found(t, q))
+    if (kind === 'tasks' && part === 'did' && !l.some(([t]) => t.id === editing)) editing = null
     const inside = boxes[kind].inside
     const top = inside.scrollTop
     inside.replaceChildren(...l.map(([t, n]) => row(t, kind, n)))
     if (!l.length) inside.append(make('div', { className: 'empty', textContent: all.length ? 'Nothing found.' : kind === 'tasks' ? 'Nothing to do.' : 'No notes yet.' }))
     inside.scrollTop = top
     const open = all.filter(t => !t.done).length
-    boxes[kind].count.textContent = q && all.length ? `${l.length} of ${all.length}` : kind === 'tasks' && open ? `${open} to do` : ''
+    boxes[kind].count.textContent = some ? (some.day ? `done ${some.words}?` : 'which one?') : q && all.length ? `${l.length} of ${all.length}` : kind === 'tasks' && open ? `${open} to do` : ''
   }
   boxes.answers.inside.replaceChildren(...view.answers.map(([a, b]) => {
     const r = make('div', { className: 'row', tabIndex: -1 }, make('span', { className: 'text dim', textContent: a }), make('span', { textContent: b }))
@@ -114,6 +138,7 @@ function draw() {
     const r = l.find(r => keep.id && r.dataset.id === keep.id) ?? l[Math.min(keep.n, l.length - 1)]
     r ? r.focus() : prompt.focus()
   }
+  if (at_day) on_day(day)
   pick()
 }
 
@@ -132,9 +157,11 @@ function status() {
   const ticked = view.tasks.some(t => t.over)
   const at_row = document.activeElement?.closest?.('.row')
   $('keys').textContent = !$('options').hidden ? 'tab: next   esc: back'
+    : editing && part === 'did' ? 'left, right: which day   space: done or not   ctrl+z: undo   esc: back'
     : editing ? (part === 'due' ? 'enter: save   esc: cancel' : 'enter: save   shift+enter: new line   esc: cancel')
     : at_row?.dataset.kind === 'answers' ? 'enter: copy   /: prompt'
-    : at_row ? (at_row.dataset.kind === 'tasks' ? 'space: tick   d: due   ' : '') + 'e: edit   p: pin   ctrl+up: move   del: delete' + (ticked && at_row.dataset.kind === 'tasks' ? '   c: clear ticked' : '')
+    : at_row && at_row.dataset.kind === 'tasks' && choosing ? `space: ${choosing.day ? 'done or not   y: other days' : 'which day'}   ctrl+z: undo   esc: back`
+    : at_row ? (at_row.dataset.kind === 'tasks' ? 'space: tick   d: due   y: did   ' : '') + 'e: edit   p: pin   ctrl+up: move   del: delete' + (ticked && at_row.dataset.kind === 'tasks' ? '   c: clear ticked' : '')
       : 'tab: next box   ctrl+z: undo   ctrl+,: options'
 }
 
@@ -149,11 +176,11 @@ async function refresh() {
 // ---- changing things
 
 /** A row stays picked by its place in the list, so that several can be done one after another. */
-async function act(r, what) {
+async function act(r, what, text = '') {
   const { id, kind } = r.dataset
-  after = { n: rows(kind).indexOf(r), kind, id: ['pin', 'up', 'down'].includes(what) ? id : undefined }
+  after = { n: rows(kind).indexOf(r), kind, id: ['pin', 'up', 'down', 'did'].includes(what) ? id : undefined }
   tell('')
-  const did = await call('change', { what, id, text: '' })
+  const did = await call('change', { what, id, text })
   await refresh()
   if (did.text) tell(did.text, !did.done)
 }
@@ -165,6 +192,39 @@ function edit(id, what = 'edit') {
   const n = view[r.dataset.kind].findIndex(t => t.id === id)
   editing = id
   r.replaceWith(row(view[r.dataset.kind][n], r.dataset.kind, n + 1))
+  if (what === 'did') on_day(6)
+}
+
+/** Gives the keyboard to one of the days before today. */
+function on_day(n) {
+  const l = document.querySelectorAll('.days .button')
+  day = Math.max(0, Math.min(n, l.length - 1))
+  l[day]?.focus()
+}
+
+/** Puts the days before today away. */
+function close_days() {
+  if (!editing || part !== 'did') return
+  const r = document.querySelector(`.row[data-id="${CSS.escape(editing)}"]`)
+  const n = view.tasks.findIndex(t => t.id === editing)
+  editing = null
+  if (!r || n < 0) return
+  const closed = row(view.tasks[n], 'tasks', n + 1)
+  r.replaceWith(closed)
+  return closed
+}
+
+/** Marks a task for the day that is being asked about, or asks which day it was. */
+const choose = r => (choosing.day ? act(r, 'did', choosing.day) : edit(r.dataset.id, 'did'))
+
+/** Offers some tasks to mark, or the days for a single one. */
+function offer(p) {
+  close_days()
+  options(false)
+  choosing = p.day || p.ids.length > 1 ? { ...p, last: view.past[6].day } : null
+  draw()
+  if (choosing) go('tasks')
+  else edit(p.ids[0], 'did')
 }
 
 async function finish(id, text) {
@@ -200,6 +260,7 @@ prompt.oninput = async () => {
   const [answer, kind] = await Promise.all([call('preview', { q }), call('searched', { q })])
   if (mine !== typing) return
   query = kind ?? ''
+  if (query) choosing = null
   tell(answer?.[0] ?? '')
   options(false)
   draw()
@@ -207,6 +268,7 @@ prompt.oninput = async () => {
 
 function show(r) {
   if (r.show === 'find') return
+  if (r.pick) { tell(r.text); return offer(r.pick) }
   tell(r.text, r.warn)
   options(r.show === 'options')
   if (r.show === 'tasks' || r.show === 'notes') go(r.show)
@@ -223,8 +285,12 @@ async function enter() {
   }
   past.add(q)
   clear()
+  choosing = null
+  close_days()
+  // What it offers can be newer than what is shown.
+  if (r.pick) await refresh()
   show(r)
-  await refresh()
+  if (!r.pick) await refresh()
 }
 
 function clear() { typing++; prompt.value = ''; query = '' }
@@ -249,8 +315,16 @@ document.onkeydown = e => {
   else if (ctrl && (e.key === '=' || e.key === '+')) { done(); size(10) }
   else if (ctrl && e.key === '-') { done(); size(-10) }
   else if (ctrl && e.key === '0') { done(); size(0) }
-  else if (e.key === 'Escape') {
+  else if (document.activeElement?.closest?.('.days')) {
     done()
+    const to = { ArrowLeft: day - 1, h: day - 1, ArrowRight: day + 1, l: day + 1, Home: 0, End: 6 }[e.key]
+    if (to !== undefined) on_day(to)
+    else if (e.key === ' ' || e.key === 'Enter') document.activeElement.click()
+    else if (e.key === 'Escape' || e.key === 'y') close_days()?.focus()
+    else if (e.key === '/') { close_days(); prompt.focus() }
+  } else if (e.key === 'Escape') {
+    done()
+    if (choosing) { choosing = null; draw() }
     if (!$('options').hidden) options(false)
     else if (typingHere) { clear(); tell(''); draw() }
     prompt.focus()
@@ -280,9 +354,12 @@ function row_key(e, r, ctrl, done) {
   if (to !== undefined) { done(); to < 0 ? prompt.focus() : l[Math.min(to, l.length - 1)].focus() }
   else if (e.key === '/') { done(); prompt.focus() }
   else if (ctrl) { done(); copy(words ?? view[kind].find(t => t.id === id).text) }
-  else if (kind === 'answers') { if (e.key === 'Enter' || e.key === ' ') { done(); copy(words) } }
+  else if (choosing && kind === 'tasks') {
+    if (e.key === ' ' || e.key === 'Enter') { done(); choose(r) } else if (e.key === 'y') { done(); edit(id, 'did') }
+  } else if (kind === 'answers') { if (e.key === 'Enter' || e.key === ' ') { done(); copy(words) } }
   else if (e.key === 'e' || (kind === 'notes' && e.key === 'Enter')) { done(); edit(id) }
   else if (e.key === 'd' && kind === 'tasks') { done(); edit(id, 'due') }
+  else if (e.key === 'y' && kind === 'tasks') { done(); edit(id, 'did') }
   else if (e.key === 'p') { done(); act(r, 'pin') }
   else if (e.key === ' ' || e.key === 'Enter') { done(); if (kind === 'tasks') act(r, 'tick') }
   else if (e.key === 'Delete') { done(); act(r, 'delete') }
@@ -353,7 +430,10 @@ async function options(on) {
 
 document.addEventListener('focusin', () => { pick(); view && status() })
 document.addEventListener('focusout', () => setTimeout(pick))
+// Before whatever the click is for, which can be another row.
+document.addEventListener('click', e => { if (part === 'did' && editing && !e.target.closest?.('.days')) close_days() }, true)
 listen('changed', refresh)
+listen('pick', async e => { await refresh(); tell(''); offer(e.payload) })
 listen('show', async e => { await refresh(); if (e.payload) show(await call('run', { q: e.payload })) })
 clock()
 setInterval(clock, 1000)

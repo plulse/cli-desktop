@@ -239,6 +239,12 @@ impl Repeat {
             .find(|d| d.at > after && !d.late(now) && self.fits(d.at))
     }
 
+    /// When it is due again after being done on that day, however long ago it was. Unlike `next`, never on that same day.
+    pub fn after(&self, due: Due, slot: Option<Due>, day: NaiveDate) -> Option<Due> {
+        let from = if let Target(..) = self { day } else { day.succ_opt()? };
+        self.next(due, slot, from.and_time(NaiveTime::MIN))
+    }
+
     /// The days it falls on, counted from `day` both ways: the last one up to `from`, and every one after that until the
     /// second after `to`.
     pub fn around(&self, day: NaiveDate, from: NaiveDate, to: NaiveDate) -> Vec<NaiveDate> {

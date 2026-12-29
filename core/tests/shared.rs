@@ -90,6 +90,23 @@ fn ticking() {
 }
 
 #[test]
+fn earlier_days() {
+    for c in cases("earlier.json") {
+        let full = |d: &Value, done: &Value, changed: i64| {
+            let mut o = json!({"id": "a", "kind": "task", "text": "x", "done": done == true, "made": 1, "changed": changed, "deleted": false});
+            o.as_object_mut().unwrap().extend(d.as_object().unwrap().clone());
+            items(&json!([o])).remove(0)
+        };
+        let mut b = Book::new(vec![full(&c["before"], &c["done"], 1)]);
+        let day = Due::read(c["day"].as_str().unwrap()).unwrap().at.date();
+        assert!(b.mark("a", day, 5, no_day), "{}", c["name"]);
+        assert_eq!(b.items[0], full(&c["after"], &c["ticked"], 5), "{}", c["name"]);
+        b.undo(9);
+        assert_eq!(b.items[0], full(&c["before"], &c["done"], 9), "{}, undone", c["name"]);
+    }
+}
+
+#[test]
 fn clearing() {
     let day = |_| Due::read("2027-01-05").unwrap().at.date();
     for c in cases("clears.json") {

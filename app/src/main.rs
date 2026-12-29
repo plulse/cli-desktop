@@ -13,7 +13,7 @@ mod update;
 
 use notice::{Kind, Notice};
 use serde::Serialize;
-use state::{Act, Reply, State, View};
+use state::{Act, Pick, Reply, State, View};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -208,7 +208,10 @@ fn from_outside(app: &AppHandle, q: String) {
         if let Some(what) = r.show {
             let what = if what == "find" { q } else { what.into() };
             open_main(&app);
-            let _ = app.emit_to("main", "show", what);
+            let _ = match r.pick {
+                Some(p) => app.emit_to("main", "pick", p),
+                None => app.emit_to("main", "show", what),
+            };
         } else {
             said(&app, &r.text);
         }
@@ -266,7 +269,7 @@ struct Changed {
     text: String,
 }
 
-/// Changes one note or task: tick, delete, edit, due, pin, up, down, or clear for all that are ticked.
+/// Changes one note or task: tick, delete, edit, due, did, pin, up, down, or clear for all that are ticked.
 #[tauri::command]
 async fn change(app: AppHandle, what: String, id: String, text: String) -> Changed {
     let (done, text) = state(&app).change(&what, &id, &text);
@@ -323,9 +326,12 @@ fn state_file(app: &AppHandle, f: tauri_plugin_dialog::FilePath, new: bool) -> R
 }
 
 #[tauri::command]
-async fn show_main(app: AppHandle, show: String) {
+async fn show_main(app: AppHandle, show: String, pick: Option<Pick>) {
     open_main(&app);
-    let _ = app.emit_to("main", "show", show);
+    let _ = match pick {
+        Some(p) => app.emit_to("main", "pick", p),
+        None => app.emit_to("main", "show", show),
+    };
 }
 
 #[tauri::command]

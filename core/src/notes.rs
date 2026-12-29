@@ -185,6 +185,77 @@ impl Item {
         }
     }
 
+    /// Writes a day down among the others, which stay in order.
+    fn enter(&mut self, day: NaiveDate) {
+        let mut l = self.finished();
+        l.insert(l.iter().rposition(|d| *d <= day).map_or(0, |n| n + 1), day);
+        self.set_finished(&l, self.most());
+    }
+    fn set_last(&mut self, day: NaiveDate, due: Due, slot: Option<Due>) {
+        let l: Vec<Value> = [Some(Due::day(day)), Some(due), slot]
+            .into_iter()
+            .flatten()
+            .map(|d| d.to_string().into())
+            .collect();
+        self.set("last", Some(l.into()));
+    }
+    /// Ticked for a day before today, which was forgotten then. The rules are in notes-format/README.md, under Marking an
+    /// earlier day. `days` are those it was ticked so far.
+    fn did(&mut self, day: NaiveDate, days: &[NaiveDate]) {
+        let (Some(due), Some(repeat)) = (self.due(), self.repeat()) else {
+            if self.done {
+                self.unfinish(None);
+            }
+            self.done = true;
+            return self.enter(day);
+        };
+        let first = |due: Due, slot: Option<Due>| slot.map_or(due.at, |s| s.at.min(due.at)).date();
+        let target = matches!(repeat, Repeat::Target(..));
+        if days.iter().any(|d| *d > day) {
+            // It was ticked since. If that was late for this same time, that tick now counts for the next one, when that had come.
+            if let Some((ticked, due, slot)) = self.last().filter(|l| !target && l.0 > day && first(l.1, l.2) <= day) {
+                if let Some(next) = repeat.after(due, slot, day) {
+                    if next.at.date() <= ticked {
+                        if let Some(due) = repeat.after(next, None, ticked) {
+                            self.set("due", Some(due.to_string().into()));
+                        }
+                    }
+                    self.set_last(ticked, next, None);
+                }
+            }
+            return self.enter(day);
+        }
+        let slot = self.slot();
+        // Before it is due, it is only early if the time before that was done. Otherwise it was for that one.
+        let early = || {
+            let on = repeat.around(slot.unwrap_or(due).at.date(), day, day);
+            on.first().is_some_and(|from| days.iter().any(|d| d >= from))
+        };
+        if first(due, slot) <= day || !target && early() {
+            if let Some(next) = repeat.after(due, slot, day) {
+                self.set("due", Some(next.to_string().into()));
+                self.set("slot", None);
+                self.set_last(day, due, slot);
+            }
+        }
+        self.enter(day);
+    }
+    /// Not ticked on that day after all.
+    fn undid(&mut self, day: NaiveDate, days: &[NaiveDate]) {
+        if self.repeat().is_none() {
+            self.done &= days.last() != Some(&day);
+        } else {
+            // Only an app that doesn't know repeating marks one of those as done.
+            self.done &= !self.finished().is_empty();
+            if let Some((_, due, slot)) = self.last().filter(|l| l.0 == day) {
+                self.set("due", Some(due.to_string().into()));
+                self.set("slot", slot.map(|s| s.to_string().into()));
+                self.set("last", None);
+            }
+        }
+        self.unfinish_all(day);
+    }
+
     /// Changes one detail, or takes it away. The rest stay, whoever wrote them.
     fn set(&mut self, name: &str, v: Option<Value>) {
         self.extra.retain(|(k, _)| k != name);
@@ -578,6 +649,19 @@ impl Book {
             i.set("last", Some(last.clone().into()));
             i.finish(at.date());
         })
+    }
+
+    /// Ticks or unticks one for a day before today. `day_of` is the day here at some time.
+    pub fn mark(&mut self, id: &str, day: NaiveDate, now: i64, day_of: impl Fn(i64) -> NaiveDate) -> bool {
+        let Some(i) = self.get(id).filter(|i| !i.note) else {
+            return false;
+        };
+        let days = i.days(day_of);
+        if days.contains(&day) {
+            self.change("unmarked a task for an earlier day", &[id], now, |i| i.undid(day, &days))
+        } else {
+            self.change("marked a task for an earlier day", &[id], now, |i| i.did(day, &days))
+        }
     }
 
     /// Changes when a task is due and how often. With only a time, one that repeats moves just this once.

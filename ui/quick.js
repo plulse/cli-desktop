@@ -55,7 +55,7 @@ async function enter(command) {
     return draw()
   }
   past.add(q)
-  if (r.show && r.show !== 'help') { call('show_main', { show: r.show }); return close() }
+  if (r.show && r.show !== 'help') { call('show_main', { show: r.show, pick: r.pick }); return close() }
   const mine = ++turn
   prompt.value = ''
   hits = []

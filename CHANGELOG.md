@@ -1,3 +1,9 @@
+## 1.5.0
+
+- Mark a task as done on an earlier day, if you forgot to tick it: `did gym yesterday`, `did gym fri` or `did gym 3 days ago`. `did gym` asks which of the last seven days, and `did` or `did fri` lists the tasks to tick for that day.
+- On a picked task, `y` or the did button shows the last seven days. ctrl+z undoes it.
+- A repeating task shows how often it repeats first, where one with a target shows its progress: `every day, due today`. Short lists show it too.
+
 ## 1.4.0
 
 - A repeating task can have a target: `task gym, 5 times a week`, or `twice a month`. Tick it on any days. It shows how far you are, such as `3/5 this week`, and starts again each week or month. A day counts once.

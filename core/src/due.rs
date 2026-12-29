@@ -464,7 +464,7 @@ impl Plan {
         if let Some(r @ Target(..)) = self.repeat {
             return r.words();
         }
-        let l: Vec<String> = [self.due.map(|d| d.words(now)), self.repeat.map(|r| r.words())].into_iter().flatten().collect();
+        let l: Vec<String> = [self.repeat.map(|r| r.words()), self.due.map(|d| d.words(now))].into_iter().flatten().collect();
         l.join(", ")
     }
 }
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn words() {
-        assert_eq!(Plan::split("a every fri 3pm", now()).words(now()), "due today 15:00, every week");
+        assert_eq!(Plan::split("a every fri 3pm", now()).words(now()), "every week, due today 15:00");
         assert_eq!(Months(24, 1).words(), "every 2 years");
         assert_eq!(Repeat::read("mon wed").unwrap().words(), "every mon wed");
         assert_eq!(Plan::typed("every thing", now()), None);

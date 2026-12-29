@@ -112,10 +112,14 @@ impl Item {
         });
         Some(Due::day(day))
     }
-    /// Its words for a short list, with how far it is.
+    /// Its words for a short list, with how far it is with a target, or else how often it repeats.
     pub fn short(&self, today: NaiveDate) -> String {
-        let p = self.progress(today).map_or(String::new(), |p| format!(" {}/{}", p.done, p.times));
-        format!("{}{p}", self.text)
+        let more = match (self.progress(today), self.repeat()) {
+            (Some(p), _) => format!(" {}/{}", p.done, p.times),
+            (None, Some(r)) => format!(", {}", r.words()),
+            _ => String::new(),
+        };
+        format!("{}{more}", self.text)
     }
 
     /// The days it was ticked, oldest first, as far as they are written down.

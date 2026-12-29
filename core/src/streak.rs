@@ -189,7 +189,11 @@ impl<'a> Week<'a> {
         let open = |l: &[(Due, &Item)]| {
             let when = |d: &Due, i: &Item| match i.progress(now.date()) {
                 Some(p) => p.to_string(),
-                None => d.words(now).trim_start_matches("overdue, ").trim_start_matches("due ").to_string(),
+                None => {
+                    let every = i.repeat().map_or(String::new(), |r| format!("{}, ", r.words()));
+                    let on = d.words(now);
+                    format!("{every}{}", on.trim_start_matches("overdue, ").trim_start_matches("due "))
+                }
             };
             l.iter().map(|(d, i)| format!("[ ] {}, {}", i.text, when(d, i))).collect()
         };

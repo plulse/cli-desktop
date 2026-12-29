@@ -180,24 +180,20 @@ fn minute(t: NaiveDateTime) -> NaiveDateTime {
 fn stamp(t: NaiveDateTime) -> String {
     t.format("%a %H:%M").to_string().to_lowercase()
 }
-/// "due today 14:00", or "next tomorrow" for one that has been ticked for today, or "3/5 this week" with a target. That
-/// one says when it is due only if it can't wait or was moved.
+/// "due today 14:00", "every day, due today", or "every day, next tomorrow" for one that has been ticked for today, or
+/// "3/5 this week" with a target. That one says when it is due only if it can't wait or was moved.
 fn due_words(i: &Item, now: NaiveDateTime) -> Option<String> {
     let due = i.when(now.date()).filter(|_| !i.done)?;
     if let Some(p) = i.progress(now.date()) {
         let say = i.slot().is_some() || !i.ticked(now.date()) && due.at.date() <= now.date();
         return Some(if say { format!("{p}, {}", due.words(now)) } else { p.to_string() });
     }
-    let p = Plan {
-        text: String::new(),
-        due: Some(due),
-        repeat: i.repeat(),
-    };
-    let w = p.words(now);
+    let every = i.repeat().map_or(String::new(), |r| format!("{}, ", r.words()));
+    let w = due.words(now);
     Some(if i.resting(now.date()) {
-        format!("next {}", w.trim_start_matches("due "))
+        format!("{every}next {}", w.trim_start_matches("due "))
     } else {
-        w
+        every + &w
     })
 }
 
@@ -1094,16 +1090,16 @@ mod tests {
     #[test]
     fn due_and_repeating() {
         let mut d = desk("due");
-        assert_eq!(d.0.run("task sweep #shop every day").text, "task added: sweep #shop, due today, every day");
+        assert_eq!(d.0.run("task sweep #shop every day").text, "task added: sweep #shop, every day, due today");
         d.0.run("task bolts tomorrow");
         let id = |d: &Desk, n: usize| d.0.view().tasks[n].id.clone();
         let sweep = id(&d, 0);
-        assert_eq!(d.0.run("today").text, "today\n[ ] sweep #shop  due");
+        assert_eq!(d.0.run("today").text, "today\n[ ] sweep #shop, every day  due");
         assert_eq!(d.0.run("tomorrow").text, "tomorrow\n[ ] bolts  due");
         assert_eq!(d.0.change("tick", &sweep, ""), (true, "done, next tomorrow".into()));
         let v = d.0.view();
         let last = v.tasks.last().unwrap();
-        assert!(last.done && !last.over && last.due.as_deref() == Some("next tomorrow, every day"));
+        assert!(last.done && !last.over && last.due.as_deref() == Some("every day, next tomorrow"));
         assert_eq!(v.tags, ["#shop"]);
         assert_eq!(d.0.run("today").text, "Nothing on today.");
         assert!(!d.0.change("due", &sweep, "nonsense").0);
@@ -1192,7 +1188,7 @@ mod tests {
         let at = d.0.book.items[0].due().unwrap().to_string();
         d.0.pressed(&id, &at, "done");
         assert!(d.0.view().tasks.iter().any(|t| t.text == "gym" && t.done));
-        assert!(d.0.change("due", &id, "every day").0 && due(&d) == "due today, every day");
+        assert!(d.0.change("due", &id, "every day").0 && due(&d) == "every day, due today");
     }
 
     #[test]
@@ -1268,7 +1264,7 @@ mod tests {
         d.0.change("clear", "", "");
         assert_eq!(
             d.0.run("week").text,
-            "done in the last 7 days\n[x] gym, 5 times\n[x] order plate\n\noverdue\n[ ] gym, yesterday\n\n\
+            "done in the last 7 days\n[x] gym, 5 times\n[x] order plate\n\noverdue\n[ ] gym, every day, yesterday\n\n\
              due in the next 7 days\n[ ] toolbox talk, tomorrow 07:00"
         );
     }

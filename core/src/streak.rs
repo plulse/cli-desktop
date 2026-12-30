@@ -100,6 +100,9 @@ impl Streak {
         if self.none() {
             return "not ticked yet".into();
         }
+        if let Some(p) = self.target.filter(|_| self.best == 0) {
+            return format!("{p}, no full {} yet", p.span);
+        }
         let far = self.target.map_or(String::new(), |p| format!(", {p}"));
         format!("{}, best {}{far}", self.short(), self.best)
     }
@@ -108,6 +111,9 @@ impl Streak {
     pub fn short(&self) -> String {
         if self.none() {
             return self.words();
+        }
+        if let Some(p) = self.target.filter(|_| self.best == 0) {
+            return p.to_string();
         }
         let of = self
             .target

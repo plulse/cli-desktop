@@ -1172,6 +1172,15 @@ mod tests {
         assert!(s.contains("  x x x x . . .  4/5\n") && s.ends_with("  0/5\nx done"), "{s}");
         d.0.run("task sauna once a week");
         assert_eq!(d.0.run("streak").text, "gym: 2 weeks in a row\nsauna: not ticked yet");
+        d.0.run("task swim 7 times a week");
+        let swim = d.0.book.items.iter().find(|i| i.text == "swim").unwrap().id.clone();
+        d.0.change("tick", &swim, "");
+        assert!(d.0.run("streak").text.ends_with("\nswim: 1/7 this week"));
+        assert!(d
+            .0
+            .run("streak swim")
+            .text
+            .starts_with("swim, 7 times a week\n1/7 this week, no full week yet\n"));
         let week = d.0.run("week").text;
         assert!(week.contains("overdue\nnothing\n") && week.contains("\n[ ] gym, 0/5 this week"), "{week}");
 

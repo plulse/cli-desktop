@@ -22,7 +22,7 @@ impl Streak {
     /// None if it doesn't repeat. `day_of` is the day here at some time.
     pub fn of(i: &Item, today: NaiveDate, day_of: impl Fn(i64) -> NaiveDate) -> Option<Self> {
         let (repeat, due) = (i.repeat()?, i.due()?);
-        let mut ticked = i.days(day_of);
+        let mut ticked = i.days(&day_of);
         let kept = ticked.len();
         ticked.dedup();
         ticked.retain(|d| *d <= today);
@@ -34,16 +34,20 @@ impl Streak {
         let at = |d: NaiveDate| on.iter().rposition(|o| *o <= d);
         let here = at(today)?;
         let mut full = vec![false; on.len() + 1];
+        let made = day_of(i.made);
+        let first = ticked.iter().find(|d| **d >= made);
         for d in &ticked {
-            // A second tick before the next one is due counts for that one.
+            // A second tick before the next one is due counts for that one. So does the first one since the task was
+            // made, if the day before it is older than the task.
             let k = at(*d)?;
-            let k = if full[k] { k + 1 } else { k };
+            let early = Some(d) == first && on[k] < made;
+            let k = if full[k] || early { k + 1 } else { k };
             full[k] = true;
         }
         let end = if full[here + 1] { here + 2 } else { here + usize::from(full[here]) };
         let now = full[..end].iter().rev().take_while(|f| **f).count();
         let best = full.split(|f| !f).map(<[bool]>::len).max().unwrap_or(0);
-        let first = ticked.first().and_then(|d| at(*d)).unwrap_or(on.len());
+        let first = full.iter().position(|f| *f).unwrap_or(on.len());
         Some(Streak {
             now,
             best,

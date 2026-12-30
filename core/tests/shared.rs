@@ -131,7 +131,8 @@ fn streaks() {
         let mut o = json!({"id": "a", "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false});
         o.as_object_mut().unwrap().extend(c["task"].as_object().unwrap().clone());
         let today = Due::read(c["today"].as_str().unwrap()).unwrap().at.date();
-        let s = Streak::of(&items(&json!([o]))[0], today, no_day).unwrap();
+        let made = c["made"].as_str().map_or(NaiveDate::MIN, |d| Due::read(d).unwrap().at.date());
+        let s = Streak::of(&items(&json!([o]))[0], today, |_| made).unwrap();
         assert_eq!(json!(s.words()), c["words"], "{}", c["name"]);
         let weeks: Vec<String> = s.weeks(today).into_iter().map(|w| w.1).collect();
         assert_eq!(json!(weeks), c["weeks"], "{}", c["name"]);
@@ -166,7 +167,7 @@ fn streaks_of_far_away_dates() {
         for repeat in ["1 day", "999 week", "weekday", "mon wed", "1 month 31", "999 month 1"] {
             let i = json!([{"id": "a", "kind": "task", "text": "x", "done": false, "made": 1, "changed": 1, "deleted": false,
                 "due": due, "repeat": repeat, "finished": ["2027-02-05"]}]);
-            assert_eq!(Streak::of(&items(&i)[0], today, no_day).unwrap().now, 1, "{due} {repeat}");
+            assert_eq!(Streak::of(&items(&i)[0], today, |_| NaiveDate::MIN).unwrap().now, 1, "{due} {repeat}");
         }
     }
 }

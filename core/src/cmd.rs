@@ -105,7 +105,7 @@ pub fn parse(raw: &str) -> Cmd {
         ("weight", true) => return Cmd::Usage(PLATE),
         ("tap", true) => return Cmd::Usage(TAP),
         ("bolt", true) => return Cmd::Usage(BOLT),
-        ("streak", _) => return Cmd::Streak(rest.into()),
+        ("streak" | "streaks", _) => return Cmd::Streak(rest.into()),
         ("did", _) => return Cmd::Did(rest.into()),
         ("week", true) => return Cmd::Week,
         ("transparency", true) => return Cmd::Usage(TRANSPARENCY),
@@ -320,6 +320,7 @@ mod tests {
         assert_eq!(parse("bolt m11"), Cmd::Usage(BOLT));
         assert_eq!(parse("2400x1200x6"), Cmd::Find("2400x1200x6".into()));
         assert_eq!(parse("streak"), Cmd::Streak("".into()));
+        assert_eq!(parse("streaks gym"), Cmd::Streak("gym".into()));
         assert_eq!(parse("Streak Gym"), Cmd::Streak("Gym".into()));
         assert_eq!(parse("did"), Cmd::Did("".into()));
         assert_eq!(parse("Did gym fri"), Cmd::Did("gym fri".into()));

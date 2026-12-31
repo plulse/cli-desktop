@@ -1,3 +1,9 @@
+## 1.5.1
+
+- Fixes streaks: a new task that was first done before the day it was due no longer goes back to 1 the next time, with a day marked as missed that was not.
+- A task with a target, such as `gym, 5 times a week`, shows `3/5 this week, no full week yet` until its first full week, instead of 0 weeks in a row.
+- `streaks` is the same as `streak`.
+
 ## 1.5.0
 
 - Mark a task as done on an earlier day, if you forgot to tick it: `did gym yesterday`, `did gym fri` or `did gym 3 days ago`. `did gym` asks which of the last seven days, and `did` or `did fri` lists the tasks to tick for that day.

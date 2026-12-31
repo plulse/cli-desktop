@@ -89,11 +89,36 @@ Start-Sleep 4
 Must ((Texts) -contains 'from a shortcut') 'a shortcut of the user runs a command'
 Start-Process $exe
 Start-Sleep 2
+# Marking what was done on an earlier day: on the seven days of one task, and in the list for one day.
+function Days($text) { @((Get-Content -Raw $file | ConvertFrom-Json).items | Where-Object { $_.text -eq $text -and -not $_.deleted } | ForEach-Object { $_.finished }) -join ' ' }
+$one = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd')
+$two = (Get-Date).AddDays(-2).ToString('yyyy-MM-dd')
+Press 'task sweep every day{ENTER}'
+Press 'did sweep{ENTER}'
+Press '{LEFT} '
+Shot '8-days'
+Start-Sleep 3
+Must ((Days 'sweep') -eq $two) 'the day picker marks an earlier day'
+Press '{ESC}'
+Press 'y'
+Press ' '
+Press '{ESC}{ESC}'
+Start-Sleep 3
+Must ((Days 'sweep') -eq "$two $one") 'y opens the day picker on a task'
+Press 'did{ENTER}'
+Press ' '
+Shot '9-did'
+Start-Sleep 3
+Must ((Days 'from the desk') -eq $one) 'did lists the tasks to mark for yesterday'
+Press '^z'
+Press '{ESC}'
+Start-Sleep 3
+Must ((Days 'from the desk') -eq '') 'marking an earlier day can be undone'
 Press 'alias pad = notepad{ENTER}'
 $before = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
 Press 'pad{ENTER}'
 Start-Sleep 4
-Shot '8-opened'
+Shot '10-opened'
 $now = @(Get-Process notepad -ErrorAction SilentlyContinue)
 Must ($now.Count -gt $before) 'a program opens by name'
 $now | Stop-Process

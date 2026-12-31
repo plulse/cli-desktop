@@ -39,7 +39,7 @@ CLI Launcher, CLI Desktop, CLI Keyboard and CLI Dictionary carry this part word 
 - The Windows installer test is slow, up to 12 minutes, so check in after 13. It runs before a release, or when the installer or updater changes. If another file starts to matter to them, add it in `installer.yml`.
 - In a test of the real program, wait for its window and not for a fixed time.
 - When the look changes, send the owner a picture of it at the settings they use, before asking about a release.
-- A release can be started while the checks are still running. It builds meanwhile, waits for them, and publishes only if they pass. That usually takes 7 to 9 minutes, so check in after 9, and once more 4 minutes later if it is still running. `tools/tested.sh test` and `tools/tested.sh installer` say what the code here has passed.
+- A release can be started while the checks are still running. It builds meanwhile, waits for them, and publishes only if they pass. That usually takes about 6 minutes with the installer test, or 4 to 5 if everything has passed already, so check in after 7, and once more 4 minutes later if it is still running. It keeps the built libraries between releases, and the Windows build takes 3 to 4 minutes longer when it has to build them again: after a week without a release, or when Rust or a library changes. `tools/tested.sh test` and `tools/tested.sh installer` say what the code here has passed.
 - The installer test builds without full optimising, to save time. What is released is built in full.
 - After a release, check the three pacman signatures against `packaging/cli-desktop.asc`, and the one in `latest.json` against the key in `app/tauri.conf.json`.
 
